@@ -1,0 +1,1132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff8e8">
+<title>Wall Relay · Mixed Reality Arcade</title>
+<meta name="description" content="Scan your room, place two buttons on different walls, and play a six-tap relay in Quest Browser or practice on screen.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131f37'/%3E%3Cpath d='M30 6L11 35H29L20 60L53 25H36L48 6Z' fill='%23ffdb39'/%3E%3C/svg%3E">
+<style>:root{--ink:#131f37;--paper:#fff8e8;--red:#ff562e;--blue:#28b9ff;--yellow:#ffdc39;color:var(--ink);font:16px Arial,Helvetica,sans-serif;background:var(--paper)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:flex;flex-direction:column;background-image:radial-gradient(#59453521 1.05px,transparent 1.15px);background-size:18px 18px;background-position:center;overflow-x:hidden}
+h1,h2,p{margin:0}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+header,.tools,.brand,.platform,.actions,button{display:flex;align-items:center}
+header{justify-content:space-between;padding:clamp(20px,4.8vh,56px) 5.3vw 0;width:100%;max-width:1820px;margin:0 auto}
+.brand{gap:10px;font-size:clamp(1.1rem,1.65vw,1.65rem);letter-spacing:-.055em;font-weight:1000;font-style:italic;text-transform:uppercase;-webkit-text-stroke:.65px}
+.brand svg{width:1.9em;transform:skewX(3deg)}
+.tools{gap:14px}
+button{color:var(--ink);font:inherit;font-size:clamp(1.05rem,1.48vw,1.48rem);font-weight:800;letter-spacing:-.035em;gap:.55em;cursor:pointer;justify-content:center;min-height:3em;border:3px solid var(--ink);border-radius:15px;padding:.6em 1.2em;background:#fffdf3;box-shadow:0 5px 0 var(--ink);transition:transform .12s,box-shadow .12s,background .12s;touch-action:manipulation}
+button.primary{background:var(--red)}
+button:focus-visible{outline:4px solid #145abc;outline-offset:6px}
+button:disabled{cursor:progress;opacity:.7}
+button.tool{font-size:1rem;min-height:46px;border-width:2.5px;border-radius:30px;box-shadow:0 3px 0 var(--ink);padding:0 17px;letter-spacing:-.02em}
+#speaker,#dismiss{width:46px;padding:0}
+.icon{width:1.3em;height:1.3em;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+@media(hover:hover){button:not(.hit):not(:disabled):hover{transform:translateY(-2px);background:var(--yellow);box-shadow:0 6px 0 var(--ink)}}
+button:not(.hit):not(:disabled):active{transform:translateY(4px);box-shadow:0 1px 0 var(--ink)}
+main{width:min(90vw,1450px);margin:auto;display:grid;align-items:center;grid-template-columns:42% 58%;padding:3vh 0 10vh}
+#home,#play{padding-left:5%;z-index:1}
+h1{width:98%;margin-left:-1.7%}
+h1 svg,#room{width:100%;display:block;overflow:visible}
+p{font-size:clamp(1.08rem,1.53vw,1.52rem);max-width:21em;margin:1.05em 0 1.5em;line-height:1.4;font-weight:550;letter-spacing:-.028em;text-wrap:pretty}
+.actions{gap:16px;flex-wrap:wrap;padding-bottom:6px}
+.platform{font-size:clamp(.875rem,1.05vw,1.03rem);font-weight:600;margin-top:1.65em;color:#485062;gap:.55em;letter-spacing:-.015em}
+.platform svg{font-size:1.12em}
+#stage{position:relative;width:100%;user-select:none;-webkit-user-select:none}
+#room{touch-action:manipulation}
+.route{animation:relay 1.9s infinite linear}
+.bolt{animation:bob 2.2s ease-in-out infinite}
+.spark{animation:glint 3s ease-in-out infinite}
+@keyframes relay{to{stroke-dashoffset:-48}}
+@keyframes bob{50%{transform:translateY(-10px)}}
+@keyframes glint{50%{transform:translateY(5px)}}
+dialog{position:fixed;max-width:min(490px,92vw);width:100%;border:3px solid var(--ink);border-radius:24px;background:#fffbef;box-shadow:0 7px 0 var(--ink);color:inherit;padding:clamp(24px,4vw,36px);overflow:auto}
+dialog::backdrop{background:rgba(12,22,38,.54);backdrop-filter:blur(4px)}
+#dismiss{position:absolute;right:24px;top:22px;min-height:40px;width:40px}
+#modalIcon{display:inline-grid;place-items:center;background:#ffdc3f;border:2.6px solid;border-radius:13px;width:50px;height:50px;font-size:1.45rem;margin:0 0 20px;transform:rotate(-5deg)}
+dialog h2{font-size:2.05rem;letter-spacing:-.05em;line-height:1.04}
+#message{font-size:1.06rem;line-height:1.45;margin:16px 0 24px;letter-spacing:-.015em}
+#message div+div{margin-top:12px}
+dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52px}
+#play h2{font-size:clamp(2.8rem,5.6vw,6.2rem);line-height:1;letter-spacing:-.065em;font-style:italic;font-weight:1000;text-transform:uppercase;-webkit-text-stroke:.018em}
+.tag{background:var(--yellow);border:2px solid;padding:.4em .75em;display:inline-block;font-size:.9rem;font-weight:900;letter-spacing:.07em;text-transform:uppercase;transform:rotate(-2deg);margin-bottom:1.35em}
+.score{display:flex;align-items:baseline;gap:.24em;font-size:1.3rem;font-weight:700;margin-top:1em;max-width:16em}
+#time{font-size:2.4rem;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+#score{font-size:1.1rem;margin-left:auto}
+#marks{display:flex;gap:6px;max-width:20.8rem;margin-top:7px}
+#marks i{height:15px;flex:1;border:2px solid;border-radius:5px;background:#fff}
+#marks .filled{background:var(--red)}
+#marks .filled:nth-child(even){background:var(--blue)}
+.hit{width:24%;height:31%;background:transparent;box-shadow:none;border:none;position:absolute;left:20%;top:22%;border-radius:50%;transform:skewY(-21deg)}
+#hitB{left:56%;transform:skewY(21deg)}
+.pad{transition:opacity .18s}
+.pad.dim{opacity:.57;filter:grayscale(.5)}
+.pad.lit .pressable{animation:ready 1s ease-in-out infinite}
+@keyframes ready{50%{transform:translateY(-6px);filter:brightness(1.17)}}
+.pad.tapped .pressable{animation:press .24s ease-out}
+@keyframes press{35%{transform:translateY(14px);filter:brightness(1.85)}}
+@media(max-width:1100px) and (min-width:781px){main{width:94vw;grid-template-columns:44% 56%}#home,#play{padding-left:3%}.actions{gap:12px}button{padding:.65em .85em}header{padding-inline:4vw}.platform{gap:.4em}}
+@media(max-width:780px) and (min-width:651px) and (orientation:landscape){main{width:94vw;grid-template-columns:47% 53%;padding:2vh 0 6vh}#home,#play{padding-left:2%}header{padding:14px 4vw 0}button{font-size:1rem;padding:.55em .78em}.actions{gap:10px}p{font-size:1rem;margin:.7em 0 1em}h1{width:78%}.platform{margin-top:1em}}
+@media(max-width:650px),(max-width:780px) and (orientation:portrait){
+ header{padding:18px 5.5vw 0}.brand{font-size:1rem;gap:6px}.tools{gap:10px}button.tool{font-size:.91rem;min-height:39px;padding:0 11px;gap:6px}#speaker{width:39px}
+ main{width:100%;display:flex;flex-direction:column;justify-content:center;padding:3vh 5vw 4vh;gap:0}
+ #home,#play{display:contents}
+ h1{width:min(66vw,29svh,305px);order:1;margin:0}#stage{order:2;width:min(89vw,45svh,455px);margin:1.1vh 0}
+ p{order:3;text-align:center;font-size:1.04rem;margin:.4em 0 1.1em;max-width:21em}
+ .actions{order:4;justify-content:center;gap:12px}
+ button{font-size:1.05rem;min-height:3.05em;padding:.65em 1.05em;border-radius:13px;gap:.38em}
+ .platform{order:5;font-size:.85rem;margin-top:1.25em;gap:.45em}
+ #play h2{order:0;text-align:center;font-size:clamp(2.25rem,10vw,4.6rem)}
+ .score{order:1;width:78vw;max-width:21rem;margin-top:.5em}#marks{order:1;width:78vw}#time{font-size:1.8rem}.tag{order:-1;margin-bottom:.8em;font-size:.8rem}
+ #play:not([hidden])~#stage{width:min(95vw,49svh,485px);margin-top:2vh}
+}
+@media(max-width:375px){#about span{display:none}#about{width:39px;padding:0}button{font-size:.96rem;padding:.45em .72em}.platform{font-size:.78rem}p{font-size:.98rem}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0" aria-hidden="true" fill="none">
+ <symbol id="headset" viewBox="0 0 24 24"><path d="M3 7q1-2 4-2h10q3 0 4 2l1 8q0 4-4 4h-2q-1.5 0-2.5-2a1.7 1.7 0 0 0-3 0Q9.5 19 8 19H6q-4 0-4-4Z"/><path d="M7 10v3m10-3v3"/></symbol>
+ <symbol id="audible" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q6 7 0 14"/></symbol>
+ <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6"/></symbol>
+ <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 3q-1 .4-1 1.7M12 17h.01"/></symbol>
+ <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M2 12h20"/></symbol>
+ <symbol id="game" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 5l1 6q0 4-3.5 2l-3.3-3H8.8l-3.3 3Q2 21 2 17l1-6q1-5 5-5ZM6 11h4m-2-2v4m7-1h.1m2.7-2.5h.1"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+ <symbol id="reset" viewBox="0 0 24 24"><path d="M4 9a8.5 8.5 0 1 1 0 6M4 3v6h6"/></symbol>
+</svg>
+<header>
+ <div class="brand"><svg viewBox="0 0 50 40" aria-hidden="true"><path d="M2 34L15 6H24L11 34ZM15 34L28 6H37L24 34ZM28 34L41 6H50L37 34Z" fill="#ff562e" stroke="#131f37" stroke-width="2.6" stroke-linejoin="round"/></svg>MR Arcade</div>
+ <div class="tools">
+ <button class="tool" id="speaker" aria-label="Mute sound" title="Mute sound"><svg class="icon"><use href="#audible"/></svg></button>
+ <button class="tool" id="about" aria-label="How to play"><svg class="icon"><use href="#help"/></svg><span>How to play</span></button>
+ </div>
+</header>
+<main>
+ <section id="home">
+  <h1><span class="sr">Wall Relay</span><svg viewBox="0 0 493 265" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" stroke-linejoin="round" aria-hidden="true">
+<defs>
+ <path id="a" d="M0 100L27 0H76L103 100H66L63 82H39L35 100ZM43 60H58L51 24Z"/>
+ <path id="l" d="M0 0H34V72H71V100H0Z"/>
+ <g id="name" stroke="#131f37" stroke-width="6">
+   <path d="M0 0H49Q91 0 91 33Q91 55 73 62L95 100H56L39 69H34V100H0ZM34 26V46H46Q57 46 57 36Q57 26 46 26Z"/>
+   <path transform="translate(98)" d="M0 0H79V26H34V37H74V61H34V74H80V100H0Z"/>
+   <use href="#l" x="187"/><use href="#a" x="264"/>
+   <path transform="translate(347)" d="M0 0H39L53 35L68 0H105L70 63V100H35V63Z"/>
+ </g>
+</defs>
+<g transform="translate(48 28) skewY(-3.5) skewX(-10)">
+ <g fill="#131f37" transform="scale(1.05 1.06)">
+ <path d="M0 0H35L40 59L53 0H85L98 59L103 0H137L121 100H79L69 53L58 100H16Z"/>
+ <use href="#a" x="124"/><use href="#l" x="233"/><use href="#l" x="313"/>
+ </g>
+ <g transform="translate(0 119)">
+ <use href="#name" fill="#131f37" y="8" x="-2"/>
+ <use href="#name" fill="#ff562e"/>
+ </g>
+ <path d="M411 75L442 43M425 91L471 81M397 52L403 21" stroke-linecap="round" stroke="#131f37" stroke-width="8"/>
+</g>
+</svg>
+</h1>
+  <p>Place two buttons on different walls. Tap back and forth six times to finish the relay.</p>
+  <div class="actions">
+   <button class="primary" id="scanRoom"><svg class="icon"><use href="#scan"/></svg>Scan room</button>
+   <button id="practice"><svg class="icon"><use href="#game"/></svg>Practice</button>
+  </div>
+  <div class="platform"><svg class="icon"><use href="#headset"/></svg>Meta Quest 3 &amp; 3S<span class="dot">·</span>Hands or controllers</div>
+ </section>
+ <section id="play" hidden>
+  <div class="tag">Practice room</div>
+  <h2 id="instruction" aria-live="polite"></h2>
+  <div class="score"><strong id="time">0.00</strong> s <span id="score"></span></div>
+  <div id="marks" aria-hidden="true"></div>
+  <p id="prompt"></p>
+  <div class="actions">
+   <button id="again" class="primary"><svg class="icon"><use href="#reset"/></svg><span>Restart</span></button>
+   <button id="quit">Main menu</button>
+  </div>
+ </section>
+ <div id="stage">
+  <svg id="room" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 680" aria-label="Two arcade buttons on separate walls" fill="none" stroke="#131f37" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+ <pattern id="speck" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(30)"><circle cx="2.5" cy="2.5" r="1.25" fill="#1b3054" stroke="none"/></pattern>
+ <pattern id="stripes" width="22" height="14" patternUnits="userSpaceOnUse" patternTransform="skewX(-27)"><rect width="10" height="14" fill="#131f37" stroke="none"/></pattern>
+ <g id="screw" stroke-width="2.6"><circle r="6.2" fill="#f3f6ec"/><path d="M-2 2L2 -2"/></g>
+ <g id="flare"><path d="M0 -24Q2 -3 18 0Q2 3 0 24Q-2 3 -18 0Q-2 -3 0 -24Z" fill="#ffda40" stroke-width="3.5"/></g>
+ <g id="wallbits">
+   <path d="M0 0H305V267H0Z" stroke-width="4.3"/>
+   <path d="M6 5H300M5 6V259" stroke="#fff" opacity=".64" stroke-width="5"/>
+   <path d="M0 232H305V268H0Z" fill="#789bc8"/>
+   <path d="M0 240H305" stroke="#131f37" stroke-width="2.8"/>
+   <path d="M36 0V232M267 0V232M36 26H267M36 206H267M0 114H36M267 114H305" stroke-width="2.35"/>
+   <path d="M36 195V206H267V26H256V195Z" fill="#172846" opacity=".17" stroke="none"/>
+   <path d="M0 157L74 232H0ZM196 0L305 100V0Z" fill="url(#speck)" opacity=".24" stroke="none"/>
+   <use href="#screw" x="18" y="17"/><use href="#screw" x="287" y="17"/><use href="#screw" x="18" y="214"/><use href="#screw" x="287" y="214"/>
+   <path d="M68 135V157Q68 176 82 176H110Q126 176 126 193V244" stroke-width="13"/>
+   <path d="M68 135V157Q68 176 82 176H110Q126 176 126 193V244" stroke="#f9fdff" stroke-width="6"/>
+   <path d="M49 49H82M49 57H72M229 182H253M237 190H253" stroke-width="3"/>
+   <rect x="112" y="225" width="28" height="28" rx="5" fill="#586d90"/>
+   <path d="M118 234H134M118 242H134" stroke-width="3"/>
+   <rect x="167" y="241" width="78" height="16" rx="5" fill="#243a60" stroke-width="2.8"/>
+   <path d="M174 249H207M217 249H224" stroke="#fff6cf" stroke-width="4"/>
+ </g>
+ <g id="grate" stroke-width="3"><path d="M0 0v9M8 0v9M16 0v9M24 0v9M32 0v9M40 0v9M48 0v9M56 0v9M64 0v9M72 0v9"/></g>
+ <g id="baseSide">
+  <path d="M0 0H330V40H0Z" fill="#5474a6"/>
+  <path d="M0 0H330V11H0Z" fill="#e6f6ff" stroke-width="3.5"/>
+  <path d="M240 11V40H318V11" fill="#788db4" stroke-width="3"/>
+  <use href="#grate" x="30" y="21"/><use href="#screw" x="222" y="25"/><use href="#screw" x="303" y="25"/>
+  <path d="M255 26h27" stroke-width="9"/><path d="M255 26h27" stroke="#fcda3d" stroke-width="4"/>
+ </g>
+ <g id="plinth">
+  <circle r="100" cy="8" cx="2" fill="url(#speck)" stroke="none" opacity=".54"/>
+  <circle r="95" fill="#566e94" stroke-width="5"/>
+  <circle r="91" cx="0" cy="-6" fill="#fffcec" stroke-width="5"/>
+  <circle r="81" cy="-6" fill="#3b5273" stroke-width="3"/>
+  <circle r="78" cy="-6" stroke="#c4d3e0" stroke-width="4" stroke-dasharray="2 15.5"/>
+  <circle r="73" cy="-6" fill="#141f37"/>
+ </g>
+ <g id="cap">
+  <path d="M-67 0A67 67 0 0 0 67 0V-15H-67Z" fill="currentColor" stroke-width="5"/>
+  <circle r="67" cy="-15" stroke-width="5"/>
+  <path d="M-54 -30 A 55 55 0 0 1 -24 -65 M-12 -69 L -5 -70" stroke="#fffcea" stroke-width="6.5" fill="none"/>
+  <path d="M33 30Q56 15 56 -12" stroke="currentColor" stroke-width="5" fill="none"/>
+ </g>
+</defs>
+<!-- Ground shadow, floating sparks and chassis -->
+<path d="M52 507L384 364L735 526L392 670Z" fill="#172744" opacity=".13" stroke="none"/>
+<path d="M24 509L329 375L680 522L375 656Z" fill="url(#speck)" opacity=".28" stroke="none"/>
+<g class="spark"><use href="#flare" transform="translate(101 107) scale(1.18)"/><use href="#flare" transform="translate(138 73) scale(.55)"/><use href="#flare" transform="translate(721 489) scale(1.45)"/><use href="#flare" transform="translate(668 543) scale(.7)"/></g>
+<path d="M647 68l-16 42m62-25l-36 36m61 11l-38 10M46 391l-20 -4m24 23l-30 14" stroke-width="7"/>
+<path d="M60 465L390 315L720 465V507L390 657L60 507Z" fill="#131f37" stroke-width="6"/>
+<use href="#baseSide" transform="matrix(1 .455 0 1 60 460)"/>
+<use href="#baseSide" transform="matrix(-1 .455 0 1 720 460)"/>
+<path d="M60 460L390 310L720 460L390 610Z" fill="#b5d8fa" stroke-width="5.5"/>
+<g transform="matrix(1 .455 -1 .455 390 310)">
+  <path d="M0 0H330V330H0Z" fill="#a3c6f2"/>
+  <path d="M25 25H305V305H25Z" fill="#dfedff" stroke-width="3.5"/>
+  <path d="M25 25L305 25V305L279 279H56V52Z" fill="#c8def4" stroke="none"/>
+  <path d="M25 25V305H305M80 25V305M135 25V305M195 25V305M250 25V305M25 80H305M25 135H305M25 195H305M25 250H305" stroke="#627fa3" stroke-width="2.1"/>
+  <path d="M25 25H305L305 78H78V305H25Z" fill="#415f8e" opacity=".25" stroke="none"/>
+  <circle cx="165" cy="165" r="100" stroke-width="5" stroke="#fffeee"/>
+  <circle cx="165" cy="165" r="87" stroke-dasharray="8 11" stroke-width="3" stroke="#627fa3"/>
+  <circle cx="165" cy="165" r="38" fill="#edf4fc" stroke-width="3.5"/>
+  <path d="M25 290V305H78M305 78V25H290M249 305H305V249" stroke-width="5"/>
+  <path d="M137 318H221M318 137V221" stroke-width="10"/>
+  <path d="M137 318H221M318 137V221" stroke="#f9cd36" stroke-width="5" stroke-dasharray="9 8"/>
+</g>
+<!-- The two wall faces are also the placement controls in practice. -->
+<g id="sideA" class="wallTarget">
+  <path d="M60 460V178L82 166L390 25V51L85 449Z" fill="#6989b8" stroke-width="5"/>
+  <path d="M60 178L390 25L410 35L85 192Z" fill="#fcfcef"/>
+  <use href="#wallbits" transform="matrix(1 -.455 0 1 85 190)" fill="#dbeafa"/>
+  <path d="M60 178L85 190V457L60 460ZM60 420L85 432M60 224L85 237" fill="#799ac2"/>
+</g>
+<g id="sideB" class="wallTarget">
+  <path d="M720 460V178L390 25V51L695 449Z" fill="#6989b8" stroke-width="5"/>
+  <path d="M720 178L390 25L369 35L695 192Z" fill="#f8f9ed"/>
+  <use href="#wallbits" transform="matrix(-1 -.455 0 1 695 190)" fill="#a6c9f4"/>
+  <path d="M720 178L695 190V457L720 460ZM720 420L695 432M720 224L695 237" fill="#6883b2"/>
+</g>
+<path d="M380 319V53l10 -6 10 6v266l-10 6Z" fill="#7693bd" stroke-width="3.3"/>
+<path d="M390 52V322" stroke-width="3.4"/>
+<path d="M357 40L390 25L423 40L390 56Z" fill="#ffdc4c"/>
+<g id="path">
+  <path d="M239 298Q212 414 390 445Q568 414 541 298" stroke="#fff" stroke-width="12" opacity=".85"/>
+  <path class="route" d="M239 298Q212 414 390 445Q568 414 541 298" stroke-width="6.5" stroke-dasharray="8 16"/>
+  <g class="bolt"><path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#141f37" stroke-width="6" transform="translate(1 5)"/>
+  <path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#ffdc39" stroke-width="5"/>
+  <path d="M379 402L391 383H402" stroke="#fff5b4" stroke-width="6"/></g>
+</g>
+<g id="padA" class="pad" transform="matrix(.95 -.405 0 1 246 260)">
+  <use href="#plinth" x="-7" y="-9"/>
+  <g class="pressable"><use href="#cap" fill="#ff552d" color="#bd3025" x="7" y="12"/>
+  <path d="M-25 25L-4 -36H19L40 25H20L17 14H-3L-6 25ZM1 1H13L7 -20Z" fill="#fffbe8" stroke="none" fill-rule="evenodd"/></g>
+</g>
+<g id="padB" class="pad" transform="matrix(.95 .405 0 1 534 260)">
+  <use href="#plinth" x="7" y="-9"/>
+  <g class="pressable"><use href="#cap" fill="#23baff" color="#1266c7" x="-7" y="12"/>
+  <path d="M-34 -36H-4Q18 -36 18 -20Q18 -10 9 -7Q21 -4 21 8Q21 25 -2 25H-34ZM-16 -23V-12H-6Q0 -12 0 -18Q0 -23 -6 -23ZM-16 0V12H-5Q2 12 2 6Q2 0 -5 0Z" fill="#fffbe8" stroke="none" fill-rule="evenodd"/></g>
+</g>
+</svg>
+
+  <button class="hit" id="hitA" aria-label="Tap A" hidden></button>
+  <button class="hit" id="hitB" aria-label="Tap B" hidden></button>
+ </div>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle">
+ <button id="dismiss" class="tool" aria-label="Close"><svg class="icon"><use href="#close"/></svg></button>
+ <div id="modalIcon"><svg class="icon"><use href="#headset"/></svg></div>
+ <h2 id="modalTitle"></h2>
+ <div id="message"></div>
+ <div class="actions"><button class="primary" id="confirm"></button><button id="secondary" hidden></button></div>
+</dialog>
+<script type="module">const {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount} = (()=>{
+// Shared rules for both the XR session and the onscreen practice room.
+const goal = 6;
+const nameOf = i => i===0?'A':'B';
+class Relay {
+  constructor(){this.reset()}
+  reset(){this.count=0;this.start=null;this.end=null;this.last=-Infinity}
+  get next(){return this.count%2}
+  get done(){return this.count===goal}
+  elapsed(now){return this.start===null?0:Math.max(0,(this.end??now)-this.start)}
+  press(index,now){
+    if(this.done || this.next!==index || now-this.last<75) return false;
+    if(this.start===null)this.start=now;
+    this.last=now;
+    if(++this.count===goal)this.end=now;
+    return true;
+  }
+}
+const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const step=(a,d,k)=>a.map((v,i)=>v+d[i]*k);
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const norm=a=>Math.hypot(...a);
+const unit=a=>{const m=norm(a)||1;return a.map(t=>t/m)};
+const xyz=m=>[m[12],m[13],m[14]];
+function point(m,p){
+  return [0,1,2].map(i=>m[i]*p[0]+m[i+4]*p[1]+m[i+8]*p[2]+m[i+12]);
+}
+function inversePoint(m,p){
+  const v=sub(p,xyz(m));
+  return [0,4,8].map(i=>m[i]*v[0]+m[i+1]*v[1]+m[i+2]*v[2]);
+}
+function wallFor(plane,m){
+  const label=(plane.semanticLabel||'').toLowerCase();
+  if(!m || (label && !['wall','wall_face','invisible_wall_face','unknown','other'].includes(label)) || plane.orientation==='horizontal'||Math.abs(m[5])>.14 || plane.polygon.length<3)return null;
+  const points=Array.from(plane.polygon,p=>point(m,[p.x,0,p.z]));
+  const ys=points.map(p=>p[1]);
+  const height=Math.max(...ys)-Math.min(...ys);
+  // Exclude unlabeled low dividers, desks and most furniture.
+  if(height<(/wall/.test(label)?.72:1.65))return null;
+  return {plane,m,normal:unit([m[4],m[5],m[6]]),points};
+}
+function sameWall(a,b){
+  return a.plane===b.plane || (Math.abs(dot(a.normal,b.normal))>.987 &&
+    Math.abs(dot(sub(a.center,b.center),a.normal))<.22);
+}
+// Point in an arbitrary wall polygon with a rim margin, in XRPlane local XZ.
+function contains(polygon,x,z,margin=0){
+  let inside=false;
+  for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){
+    const a=polygon[j],b=polygon[i],dx=b.x-a.x,dz=b.z-a.z;
+    if((a.z>z)!==(b.z>z) && x<a.x+dx*(z-a.z)/dz)inside=!inside;
+    if(margin){
+      const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));
+      if(Math.hypot(x-a.x-dx*t,z-a.z-dz*t)<margin)return false;
+    }
+  }
+  return inside;
+}
+function aim(walls,origin,dir,first=null){
+  let hit;
+  for(const wall of walls){
+    const {normal,plane,m}=wall;
+    const d=dot(normal,dir);
+    if(Math.abs(d)<.03)continue;
+    const t=dot(normal,sub(xyz(m),origin))/d;
+    if(t<=0 || t>10 || (hit&&t>=hit.t))continue;
+    const center=step(origin,dir,t),local=inversePoint(m,center);
+    if(!contains(plane.polygon,local[0],local[2]))continue;
+    const sign=d>0?-1:1;
+    hit={t,plane,local,center,sign,normal:normal.map(v=>v*sign),problem:''};
+    if(first&&sameWall(first,hit))hit.problem='Choose a different wall';
+    else if(center[1]<.72 || center[1]>1.72)hit.problem='Aim between waist and shoulder height';
+    else if(!contains(plane.polygon,local[0],local[2],.23))hit.problem='Aim farther from the edge';
+    else if(first&&Math.hypot(first.center[0]-center[0],first.center[2]-center[2])<1.5)hit.problem='Place the buttons at least 1.5 m apart';
+    else if(t<.55)hit.problem='Step back from the wall';
+  }
+  return hit;
+}
+// The rendered face floats out from the wall. Contacts register before the face
+// so nobody has to strike a real surface with their hand or controller.
+function touching(pad,p){
+  const offset=sub(p,pad.center),front=dot(offset,pad.normal);
+  return front>=.03 && front<.36 && norm(step(offset,pad.normal,-front))<.173;
+}
+function wallCount(walls){
+  const distinct=[];
+  for(const w of walls){
+    const candidate={...w,center:xyz(w.m)};
+    if(!distinct.some(p=>sameWall(p,candidate)))distinct.push(candidate);
+  }
+  return distinct.length;
+}
+
+return {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount};
+})();
+const {makeRenderer} = (()=>{
+// All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
+// Keep the camera layer transparent; the session owner manages clear and viewport.
+const vertex = `#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 extra;
+layout(location=2) in float surface;
+uniform mat4 vp, model;
+uniform float press;
+uniform int kind;
+out vec3 p, aux;
+flat out int part;
+void main(){
+  p = position;
+  aux = extra;
+  part = int(surface);
+  if(kind == 1 && part >= 5 && part <= 6) p.z -= .024 * press;
+  gl_Position = vp * model * vec4(p,1.);
+}`;
+
+const fragment = `#version 300 es
+precision highp float;
+precision highp int;
+in vec3 p, aux;
+flat in int part;
+uniform int kind, state;
+uniform vec3 tint;
+uniform float timeSec, press;
+uniform sampler2D ink;
+out vec4 outColor;
+
+void main(){
+  if(kind == 0){ // World-space scan grid with anti-aliased 25 cm subdivisions.
+    vec2 grid = aux.xy * 4.;
+    vec2 edge = abs(fract(grid - .5) - .5) / max(fwidth(grid), vec2(.001));
+    float line = 1. - smoothstep(.3, 1.3, min(edge.x, edge.y));
+    float sweep = exp(-abs(grid.y - (mod(timeSec * 3., 15.) - 1.)) * 3.);
+    outColor = vec4(.38,.99,.84, (.035 + line * .19 + sweep * .14) * aux.z);
+    return;
+  }
+  if(kind == 2){
+    outColor = texture(ink, aux.xy);
+    return;
+  }
+  if(kind == 3){
+    outColor = vec4(aux, .9);
+    return;
+  }
+  // 0 placement, 1 active, 2 standby, 3 completed
+  bool standby = state == 2;
+  float wave = .5 + .5 * sin(timeSec * 4.);
+  float radius = length(p.xy);
+  vec3 navy = vec3(.048,.084,.15);
+  vec3 paper = vec3(1.,.985,.93);
+  vec3 accent = state == 3 ? vec3(.12,1.,.68) : tint;
+  if(part == 7){
+    float energy = standby ? press : 1.;
+    float distanceToRim = max(0., radius - .197);
+    float pulse = state == 0 ? .228 : .207 + .071 * fract(timeSec * .65);
+    float aa = max(.0006, fwidth(radius));
+    float ring = (1. - smoothstep(.001, .002 + aa, abs(radius - pulse)))
+                * (1. - smoothstep(.219, .294, radius));
+    float glow = exp(-distanceToRim * 44.) * (.39 + .19 * wave);
+    outColor = vec4(mix(accent, paper, ring * .45), energy * (ring * .83 + glow));
+    return;
+  }
+  vec3 n = normalize(aux);
+  vec3 light = normalize(vec3(-.44,.77,.6));
+  float sun = max(0., dot(light,n));
+  float shine = pow(max(0., dot(n, normalize(light + vec3(0.,0.,1.)))), 32.);
+  vec3 c;
+  if(part == 0) c = navy * (.75 + sun) + shine * .32; // housing
+  else if(part == 1) c = vec3(.64,.7,.75) * (.72 + .61 * sun) + shine * .42;
+  else if(part == 2) {
+    float tick = step(.83,cos(atan(p.y,p.x) * 40.));
+    c = mix(navy * 1.12,vec3(.39,.45,.51), tick * .62);
+  }
+  else if(part == 3) c = standby ? tint * .55 : mix(accent,paper,.55 + .32 * wave);
+  else if(part == 4) c = navy * .57; // gasket
+  else {
+    c = tint * (.81 + .32 * sun + .13 * p.y / .16) + shine * .39;
+    if(part == 6){
+      vec2 uv = p.xy / .316 + .5;
+      float label = texture(ink, uv).a;
+      float shadow = texture(ink, uv + vec2(.0,.012)).a;
+      c += vec3(.14) * smoothstep(.015,.15,p.y);
+      c = mix(c,navy,shadow * .52);
+      c = mix(c,paper,label);
+    }
+  }
+  if(standby) c = mix(c, navy, .53);
+  if(state == 3) c = mix(c,accent,.27);
+  c = mix(c,paper,press * .67);
+  outColor = vec4(c, state == 0 ? .66 : 1.);
+}`;
+
+const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+const palette = {A:[1,.329,.176], B:[.149,.722,.988]};
+const modes = {ghost:0,active:1,idle:2,success:3};
+
+function program(gl) {
+  const result = gl.createProgram();
+  for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(result,shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(result);
+  if (!gl.getProgramParameter(result,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(result));
+  return result;
+}
+
+function multiply(out,a,b) {
+  for(let j=0;j<16;j+=4) for(let i=0;i<4;i++)
+    out[j+i] = a[i]*b[j] + a[i+4]*b[j+1] + a[i+8]*b[j+2] + a[i+12]*b[j+3];
+  return out;
+}
+
+// The rings, bevels, lip and spring-loaded key share one revolved mesh.
+function buttonMesh() {
+  const result = [];
+  const profile = [
+    // Radius, height, material of the segment ending at this point.
+    [.196,0], [.203,.008,0], [.203,.018,0], [.199,.024,1], [.193,.028,1],
+    [.186,.028,2], [.178,.028,3], [.175,.028,1], [.161,.028,4],
+    [.161,.015,4], [.144,.015,4], [.157,.018,5], [.157,.051,5],
+    [.156,.057,5], [.151,.063,5], [.143,.067,5], [.135,.068,5], [0,.068,6]
+  ];
+  for(let j=1;j<profile.length;j++){
+    const [r,z,mat] = profile[j], [r0,z0] = profile[j-1];
+    function corner(i,r1,z1){
+      const a=i*Math.PI/40, x=Math.cos(a), y=Math.sin(a);
+      result.push(r1*x,r1*y,z1, (z-z0)*x,(z-z0)*y,r0-r1,mat);
+    }
+    for(let i=0;i<80;i++){
+      corner(i,r0,z0); corner(i+1,r0,z0); corner(i,r,z);
+      if(r>0){ corner(i,r,z); corner(i+1,r0,z0); corner(i+1,r,z); }
+    }
+  }
+  return result;
+}
+
+function quad(w,h,z,part) {
+  const data = [];
+  for(const [u,v] of [[0,0],[1,0],[1,1],[1,1],[0,1],[0,0]])
+    data.push((u-.5)*w,(v-.5)*h,z,u,v,0,part);
+  return data;
+}
+
+function createSurface(width,height) {
+  const c=document.createElement('canvas');
+  c.width=width;
+  c.height=height;
+  return c.getContext('2d');
+}
+function letterCanvas(letter) {
+  const ctx=createSurface(512,512);
+  ctx.fillStyle='white';
+  ctx.textAlign='center';
+  ctx.font='900 340px Arial,sans-serif';
+  const m=ctx.measureText(letter);
+  ctx.fillText(letter,256,256+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2);
+  return ctx.canvas;
+}
+
+function paintHud(ctx,{title,detail,progress,accent}){
+  const color = accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
+  ctx.clearRect(0,0,1024,244);
+  ctx.beginPath();
+  ctx.roundRect(3,3,1018,238,36);
+  ctx.fillStyle='rgba(10,22,39,.95)';
+  ctx.fill();
+  ctx.lineWidth=4;
+  ctx.strokeStyle='rgba(238,251,255,.58)';
+  ctx.stroke();
+  ctx.textAlign='center';
+  ctx.fillStyle='#fffdf4';
+  ctx.font='900 64px Arial,sans-serif';
+  ctx.fillText(title,512,90,948);
+  ctx.fillStyle='#eef7fc';
+  ctx.font='bold 39px Arial,sans-serif';
+  ctx.fillText(detail,512,154,964);
+  for(let i=0;i<6;i++){
+    ctx.beginPath();
+    ctx.roundRect(50+i*156,191,144,14,7);
+    ctx.fillStyle = i<progress ? color : '#3b5061';
+    ctx.fill();
+  }
+}
+
+// WebXR planes are convex hulls. Measure horizontal distance along the wall
+// so the projected grid stays square on angled as well as axis-aligned walls.
+function scanMesh(walls) {
+  const data = [];
+  for(const {points,highlight} of walls){
+    if(points.length<3)continue;
+    const [x,,z]=points[0];
+    let dx=0,dz=0,max=0;
+    for (const p of points) {
+      const len=Math.hypot(p[0]-x,p[2]-z);
+      if(len>max){max=len; dx=(p[0]-x)/len; dz=(p[2]-z)/len;}
+    }
+    function add(p){
+      data.push(...p,(p[0]-x)*dx+(p[2]-z)*dz,p[1],highlight ? 1.55 : .75,0);
+    }
+    for(let i=2;i<points.length;i++){
+      add(points[0]);add(points[i-1]);add(points[i]);
+    }
+  }
+  return data;
+}
+
+function pointerMesh(walls,rays,tips) {
+  const data = [];
+  function line(a,b,w,color) {
+    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2];
+    const len=Math.hypot(x,y,z);
+    if(len<.0001)return;
+    const d=Math.hypot(x,z);
+    const u=d>1e-5?[z/d,0,-x/d]:[1,0,0];
+    const v=[y*u[2]/len,(z*u[0]-x*u[2])/len,-y*u[0]/len];
+    function add(p,i){
+      const a=i*Math.PI/3, c=w*Math.cos(a), s=w*Math.sin(a);
+      for(let k=0;k<3;k++)data.push(p[k]+c*u[k]+s*v[k]);
+      data.push(...color,0);
+    }
+    for(let i=0;i<6;i++){
+      add(a,i);add(b,i);add(b,i+1);add(b,i+1);add(a,i+1);add(a,i);
+    }
+  }
+  const mint=[.38,1,.86],ivory=[1,.99,.95];
+  for(const {points,highlight} of walls){
+    for(let i=0;i<points.length;i++)
+      line(points[i],points[(i+1)%points.length],highlight ? .004 : .002,mint);
+  }
+  for(const ray of rays) line(ray.from,ray.to,.0022,ray.valid ? mint : ivory);
+  for(const [x,y,z] of tips) {
+    // Small faceted cursor with a visible top and bottom from any angle.
+    for(const sign of [-1,1])for(let i=0;i<8;i++){
+      data.push(x,y+sign*.014,z,...ivory,0);
+      for(const a of [i*Math.PI/4,(i+1)*Math.PI/4])
+        data.push(x+.013*Math.cos(a),y,z+.013*Math.sin(a),...mint,0);
+    }
+  }
+  return data;
+}
+
+function makeRenderer(gl) {
+  const shader=program(gl), uniforms={}, meshes=[], textures=[];
+  for(const name of ['vp','model','press','kind','timeSec','tint','state','ink'])
+    uniforms[name]=gl.getUniformLocation(shader,name);
+
+  function mesh(verts){
+    const vao=gl.createVertexArray(), buffer=gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for(let i=0;i<3;i++){
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,i===2?1:3,gl.FLOAT,false,28,i*12);
+    }
+    const m={vao,buffer,count:0};
+    if(verts){
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
+      m.count=verts.length/7;
+    }
+    meshes.push(m);
+    return m;
+  }
+  function stream(m,verts) {
+    m.count=verts.length/7;
+    if(m.count===0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER,m.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STREAM_DRAW);
+  }
+  function updateImage(tex,canvas,mipmaps=false){
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    if(mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+  }
+  function image(canvas,mipmaps=false){
+    const t=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    updateImage(t,canvas,mipmaps);
+    textures.push(t);
+    return t;
+  }
+  const button=mesh(buttonMesh()), glow=mesh(quad(.6,.6,.004,7));
+  const panel=mesh(quad(.88,.21,0,0)), guides=mesh(), lines=mesh();
+  const hudCtx=createSurface(1024,244);
+  gl.activeTexture(gl.TEXTURE0);
+  const hudImage=image(hudCtx.canvas);
+  const letters={A:image(letterCanvas('A'),true),B:image(letterCanvas('B'),true)};
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER,null);
+  gl.bindTexture(gl.TEXTURE_2D,null);
+  const vp=new Float32Array(16), pose=new Float32Array(identity);
+  let lastTime=-1, lastHud='', previous;
+
+  function render(m,kind,matrix) {
+    if(!m.count)return;
+    gl.uniform1i(uniforms.kind,kind);
+    gl.uniformMatrix4fv(uniforms.model,false,matrix);
+    gl.bindVertexArray(m.vao);
+    gl.drawArrays(gl.TRIANGLES,0,m.count);
+  }
+
+  function draw(view,items,time) {
+    const {walls=[],pads=[],rays=[],tips=[],hud}=items;
+    gl.activeTexture(gl.TEXTURE0);
+    // Both eyes share dynamic vertices and the same HUD texture.
+    if(time!==lastTime || items!==previous){
+      stream(guides,scanMesh(walls));
+      stream(lines,pointerMesh(walls,rays,tips));
+      lastTime=time;
+      previous=items;
+    }
+    if(hud){
+      const key=[hud.title,hud.detail,hud.progress,hud.accent].join('|');
+      if(lastHud!==key){
+        paintHud(hudCtx,hud);
+        updateImage(hudImage,hudCtx.canvas);
+        lastHud=key;
+      }
+    }
+    gl.useProgram(shader);
+    gl.uniform1i(uniforms.ink,0);
+    gl.uniform1f(uniforms.timeSec,time%3600);
+    gl.uniformMatrix4fv(uniforms.vp,false,multiply(vp,view.projectionMatrix,view.transform.inverse.matrix));
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(false);
+    gl.bindTexture(gl.TEXTURE_2D,hudImage);
+    render(guides,0,identity);
+    gl.enable(gl.CULL_FACE);
+    for(const pad of pads){
+      const [x,,z]=pad.normal, scale=1/(Math.hypot(x,z)||1);
+      pose[0]=pose[10]=z*scale;
+      pose[2]=-x*scale;
+      pose[8]=x*scale;
+      pose.set(pad.center,12);
+      gl.uniform1i(uniforms.state,modes[pad.state]);
+      gl.uniform3fv(uniforms.tint,palette[pad.letter]);
+      gl.uniform1f(uniforms.press,pad.hit||0);
+      gl.bindTexture(gl.TEXTURE_2D,letters[pad.letter]);
+      gl.depthMask(false);
+      if(pad.state!=='idle' || pad.hit>0)render(glow,1,pose);
+      gl.depthMask(true);
+      render(button,1,pose);
+    }
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    render(lines,3,identity);
+    gl.disable(gl.DEPTH_TEST);
+    if(hud){
+      gl.bindTexture(gl.TEXTURE_2D,hudImage);
+      render(panel,2,hud.matrix);
+    }
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    gl.bindBuffer(gl.ARRAY_BUFFER,null);
+    gl.disable(gl.BLEND);
+    gl.useProgram(null);
+  }
+
+  function dispose() {
+    for(const m of meshes){
+      gl.deleteVertexArray(m.vao);
+      gl.deleteBuffer(m.buffer);
+    }
+    for(const t of textures)gl.deleteTexture(t);
+    gl.deleteProgram(shader);
+    previous=null;
+  }
+  return {draw,dispose};
+}
+
+return {makeRenderer};
+})();
+const {enterRoom} = (()=>{
+
+
+
+const help='Open Quest Settings → Environment Setup → Space Setup. Scan the room and try again.';
+const positionOf=pose=>pose && xyz(pose.transform.matrix);
+const sourceRay=(frame,source,space)=>{
+  const m=frame.getPose(source.targetRaySpace,space)?.transform.matrix;
+  return m&&{from:xyz(m),dir:unit([-m[8],-m[9],-m[10]])};
+};
+function contactPoint(frame,source,space){
+  if(source.hand && frame.getJointPose){
+    const tip=source.hand.get('index-finger-tip');
+    if(tip)return positionOf(frame.getJointPose(tip,space));
+  }
+  if(!source.gripSpace)return null;
+  const pose=frame.getPose(source.gripSpace,space);
+  if(!pose)return null;
+  return point(pose.transform.matrix,[0,0,-.045]);
+}
+function refreshMount(pad,walls){
+  const wall=walls.find(w=>w.plane===pad.plane);
+  if(!wall||!contains(wall.plane.polygon,pad.local[0],pad.local[2],.16))return false;
+  pad.center=point(wall.m,pad.local);
+  pad.normal=wall.normal.map(v=>v*pad.sign);
+  return true;
+}
+function describe(err){
+  if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
+    return 'Quest needs permission to use your room. Allow spatial data for this site in Quest Browser and try again.';
+  if(err?.name==='NotSupportedError')
+    return 'This browser needs immersive AR, floor tracking and wall detection. Use an updated Quest Browser. '+help;
+  return 'Could not enter mixed reality. Open this page directly in Quest Browser and close other immersive apps. '+(err?.message||'');
+}
+async function enterRoom({status,sound,finish}){
+  let session,gl,layer,space,renderer,live=true,error='';
+  const game=new Relay();
+  let mounts=[],held=new Map(),pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
+  let waited=0,asked=false,afterCapture=0,capturing=false,missing=0,pauseStart=null,inside=false;
+  const onEnd=()=>{
+    if(!live)return;
+    live=false;
+    renderer?.dispose();
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    finish(error);
+  };
+  const exit=message=>{
+    if(!live||error)return;
+    error=message;
+    if(!session){onEnd();return}
+    session.end().then(onEnd,onEnd);
+  };
+  function reset(now){
+    mounts=[];game.reset();pending=[];held.clear();armedAt=now+500;missing=0;inside=false;
+    flash=[-1e6,-1e6];sound('reset');
+  }
+  function capture(){
+    asked=true;
+    if(typeof session.initiateRoomCapture!=='function'){
+      exit(help);return;
+    }
+    capturing=true;
+    try{
+      Promise.resolve(session.initiateRoomCapture()).then(()=>{
+        capturing=false;afterCapture=0;
+      },()=>exit('Room setup was cancelled or unavailable. '+help));
+    }catch(e){exit(help)}
+  }
+  try{
+    // Request the XR session directly from the user gesture.
+    session=await navigator.xr.requestSession('immersive-ar',{
+      requiredFeatures:['local-floor','plane-detection'],
+      optionalFeatures:['hand-tracking']
+    });
+    session.addEventListener('end',onEnd,{once:true});
+    const canvas=document.createElement('canvas');
+    gl=canvas.getContext('webgl2',{xrCompatible:true,alpha:true,antialias:true,premultipliedAlpha:true});
+    if(!gl)throw new Error('WebGL 2 is unavailable.');
+    canvas.addEventListener('webglcontextlost',()=>exit('Rendering stopped. Please start a new session.'));
+    await gl.makeXRCompatible();
+    if(!live)return;
+    layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
+    session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
+    space=await session.requestReferenceSpace('local-floor');
+    if(!live)return;
+    renderer=makeRenderer(gl);
+    status('Look around to find two walls.');
+    space.addEventListener('reset',()=>reset(performance.now()));
+    session.addEventListener('selectstart',e=>{
+      if(session.visibilityState!=='visible')return;
+      held.set(e.inputSource,performance.now());
+      const ray=sourceRay(e.frame,e.inputSource,space);
+      if(ray && mounts.length<2)pending.push({ray,source:e.inputSource});
+    });
+    session.addEventListener('selectend',e=>held.delete(e.inputSource));
+    session.addEventListener('inputsourceschange',e=>{
+      for(const src of e.removed)held.delete(src);
+    });
+    session.addEventListener('visibilitychange',()=>{held.clear();pending=[];then=null});
+    session.requestAnimationFrame(frameLoop);
+  }catch(e){exit(describe(e))}
+  function frameLoop(now,frame){
+    if(!live||error)return;
+    try{
+      session.requestAnimationFrame(frameLoop);
+      const pose=frame.getViewerPose(space);
+      const dt=then===null?0:Math.min(now-then,120);then=now;
+      if(!pose || session.visibilityState!=='visible' || pose.emulatedPosition){
+        pauseStart??=now;pending=[];held.clear();
+        return;
+      }
+      if(pauseStart!==null){
+        if(game.start!==null&&!game.done)game.start+=now-pauseStart;
+        pauseStart=null;armedAt=now+400;
+      }
+      const viewer=pose.transform.matrix;
+      const hudMatrix=new Float32Array(viewer);
+      hudMatrix.set(point(viewer,[0,.32,-1.25]),12);
+      const items={pads:[],rays:[],walls:[],tips:[],hud:{matrix:hudMatrix,title:'Checking your room',detail:'Look around for two clear walls.',accent:'neutral',progress:game.count}};
+      function tell(title,detail,accent='neutral'){
+        Object.assign(items.hud,{title,detail,accent,progress:game.count});
+      }
+      const walls=[];
+      for(const plane of frame.detectedPlanes||[]){
+        const w=wallFor(plane,frame.getPose(plane.planeSpace,space)?.transform.matrix);
+        if(w)walls.push(w);
+      }
+      const n=wallCount(walls);
+      const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
+      const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
+      if(mounts.length && heldFor>=1800)reset(now);
+      if(n<2 && mounts.length===0){
+        pending=[];waited+=dt;
+        if(asked)afterCapture+=dt;
+        if(!asked&&waited>3000&&!(frame.detectedPlanes?.size))capture();
+        else if((!asked&&waited>9500)||(asked&&afterCapture>(capturing?75000:9500))){
+          exit('Two distinct walls were not found. '+help);return;
+        }
+        if(!live||error)return;
+        if(asked)tell('Scan your room','Complete Space Setup, then return here.');
+        else if(waited>3000)tell('Looking for a second wall','Check that your scan includes the walls.');
+        items.walls=walls;
+      }else if(!mounts.every(m=>refreshMount(m,walls))|| (mounts.length===2&&sameWall(...mounts))){
+        missing+=dt;pending=[];
+        if(missing>2200){reset(now);waited=0;afterCapture=0}
+        tell('Rechecking the walls','Pause here while tracking recovers.');
+      }else if(mounts.length<2){
+        missing=0;
+        let letter=nameOf(mounts.length);
+        let first=mounts[0];
+        const choices=[];
+        for(const source of sources){
+          const ray=sourceRay(frame,source,space);
+          if(!ray)continue;
+          const hit=aim(walls,ray.from,ray.dir,first);
+          items.rays.push({from:ray.from,to:hit?.center||step(ray.from,ray.dir,1.4),valid:!!hit&&!hit.problem});
+          if(hit)choices.push({source,hit});
+        }
+        const choice=choices.find(c=>!c.hit.problem&&c.source.handedness==='right')||choices.find(c=>!c.hit.problem)||choices[0];
+        const focus=choice?.hit;
+        items.walls=walls.map(w=>({points:w.points,highlight:!!focus&&!focus.problem&&focus.plane===w.plane}));
+        if(focus&&!focus.problem)items.pads.push({...focus,letter,state:'ghost',hit:0});
+        tell('Place button '+letter, !sources.length?'Show your hands or wake a controller.':
+          focus?.problem || (focus?'Pinch or press the trigger to place.':first?'Point at a different clear wall.':'Point at a clear wall within reach.'),letter);
+        for(const {ray,source} of pending.splice(0)){
+          if(now<armedAt||source.targetRayMode!=='tracked-pointer')continue;
+          const hit=aim(walls,ray.from,ray.dir,first);
+          if(!hit||hit.problem)continue;
+          mounts.push(hit);sound(letter);armedAt=now+500;
+          items.pads=[];inside=false;break;
+        }
+      }else{
+        missing=0;pending=[];
+        const tips=sources.map(s=>contactPoint(frame,s,space)).filter(Boolean);
+        items.tips=tips;
+        const active=mounts[game.next];
+        const close=tips.some(p=>touching(active,p));
+        if(game.done){
+          tell('Relay complete  ·  '+(game.elapsed(now)/1000).toFixed(2)+' s','Touch A to replay. Hold trigger or pinch to reset.');
+          if(now>armedAt&&close&&!inside){game.reset();inside=false}
+        }
+        if(!game.done){
+          if(now>armedAt&&close&&!inside&&game.press(game.next,now)){
+            const i=(game.count-1)%2;
+            sound(game.done?'win':nameOf(i));flash[i]=now;armedAt=now+(game.done?950:200);
+            const motor=sources.find(s=>s.gamepad?.hapticActuators?.length)?.gamepad?.hapticActuators?.[0];
+            try{motor?.pulse?.(.35,60)?.catch?.(()=>{})}catch{}
+          }
+          if(game.done)tell('Relay complete  ·  '+(game.elapsed(now)/1000).toFixed(2)+' s','Touch A to replay. Hold trigger or pinch to reset.');
+          else{
+            const target=mounts[game.next],delta=sub(target.center,xyz(viewer));
+            const forward=[-viewer[8],0,-viewer[10]],right=[viewer[0],0,viewer[2]];
+            const angle=Math.atan2(dot(delta,right),dot(delta,forward));
+            const guide=Math.abs(angle)>.59?(angle>0?'Turn right':'Turn left'):'Reach toward the lit button';
+            const detail=!tips.length?'Show your hands or wake a controller.':
+              guide+'  ·  '+Math.hypot(delta[0],delta[2]).toFixed(1)+' m';
+            tell('Touch '+nameOf(game.next)+'   ·   '+game.count+' / '+goal,detail,nameOf(game.next));
+          }
+        }
+        inside=tips.some(p=>touching(mounts[game.next],p));
+      }
+      if(mounts.length&&heldFor>450)tell('Keep holding to reset',Math.max(.1,(1800-heldFor)/1000).toFixed(1)+' s  ·  Release to keep your buttons.');
+      mounts.forEach((p,i)=>{
+        const state=game.done?'success':mounts.length===2&&game.next===i?'active':'idle';
+        items.pads.push({center:step(p.center,p.normal,.16),normal:p.normal,letter:nameOf(i),state,hit:Math.max(0,1-(now-flash[i])/300)});
+      });
+      for(const pad of items.pads)if(pad.state==='ghost')pad.center=step(pad.center,pad.normal,.16);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
+      gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);
+      gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      for(const view of pose.views){
+        const v=layer.getViewport(view);
+        gl.viewport(v.x,v.y,v.width,v.height);
+        renderer.draw(view,items,now/1000);
+      }
+    }catch(err){exit('Room tracking stopped. '+(err.message||help))}
+  }
+}
+
+return {enterRoom};
+})();
+(()=>{
+
+
+const el=id=>document.getElementById(id);
+const speaker=el('speaker'),modal=el('modal'),confirmButton=el('confirm'),secondary=el('secondary');
+const play=el('play'),home=el('home'),scan=el('scanRoom');
+let ctx,silent=false,inRoom=false;
+try{silent=localStorage.getItem('wr-sound')==='off'}catch{}
+function drawAudio(){
+  const label=silent?'Enable sound':'Mute sound';
+  speaker.title=label;speaker.setAttribute('aria-label',label);
+  speaker.querySelector('use').setAttribute('href',silent?'#muted':'#audible');
+}
+function audioInit(){
+  try{
+    if(silent)return;
+    ctx??=new AudioContext();
+    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
+  }catch{}
+}
+function sound(note){
+  if(silent||!ctx)return;
+  const notes={A:[392,587],B:[523.25,784],win:[523,659,784,1046],reset:[392,294],start:[330,440],off:[170]}[note]||[480];
+  notes.forEach((freq,i)=>{
+    const t=ctx.currentTime+i*(note==='win'?.096:.048);
+    const osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sine';osc.frequency.setValueAtTime(freq,t);
+    gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.16,t+.008);
+    gain.gain.exponentialRampToValueAtTime(.001,t+.22);
+    osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+.24);
+  });
+}
+drawAudio();
+speaker.onclick=()=>{
+  silent=!silent;
+  try{localStorage.setItem('wr-sound',silent?'off':'on')}catch{}
+  drawAudio();audioInit();sound('A');
+};
+function closeDialog(){if(modal.open)modal.close()}
+el('dismiss').onclick=closeDialog;
+modal.addEventListener('click',e=>{
+  if(e.target!==modal)return;
+  const r=modal.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog();
+});
+function dialog(title,lines,label,action=closeDialog,other='',second=closeDialog){
+  el('modalTitle').textContent=title;
+  el('message').replaceChildren(...lines.map(line=>{
+    const row=document.createElement('div');row.textContent=line;return row;
+  }));
+  confirmButton.textContent=label;confirmButton.onclick=action;
+  secondary.hidden=!other;secondary.textContent=other;secondary.onclick=second;
+  if(!modal.open)modal.showModal();
+  confirmButton.focus({preventScroll:true});
+}
+function instructions(){
+  if(!play.hidden){
+    dialog('Practice controls',['Click the lit button or use the A and B keys. Start with A, then alternate for six taps.','The clock starts on the first tap. Press R to restart or Esc to leave.'],'Got it');
+  }else{
+    dialog('How to play',[
+      '1. Open this page in Quest Browser and choose Scan room. Allow spatial data. Finish Space Setup if prompted.',
+      '2. Aim at a clear wall and pinch or press the trigger to place A. Put B on a different wall at least 1.5 m away.',
+      '3. Walk to the lit button and reach toward it with a fingertip or controller. Alternate six taps. The buttons float in front of the walls.',
+      'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
+    ],'Got it');
+  }
+}
+el('about').onclick=instructions;
+function unsupported(){
+  const copyable=location.protocol==='https:'&&!!navigator.clipboard?.writeText;
+  const lines=['Open this page directly in the browser on a Meta Quest 3 or 3S to scan your room. You can play a practice round here without a headset.'];
+  if(!window.isSecureContext)lines.push('Room scanning requires a secure HTTPS page.');
+  dialog('Scan on Quest',lines,'Practice here',practice,copyable?'Copy link':'Close',async()=>{
+    if(!copyable)return closeDialog();
+    try{await navigator.clipboard.writeText(location.href);secondary.textContent='Copied!'}
+    catch{secondary.textContent='Select link';const box=document.createElement('input');box.value=location.href;box.readOnly=true;box.style.width='100%';el('message').replaceChildren(box);box.select()}
+  });
+}
+async function setup(){
+  if(inRoom)return;
+  let supported=false;
+  try{supported=await navigator.xr?.isSessionSupported('immersive-ar')}catch{}
+  if(!supported){unsupported();return}
+  dialog('Scan your room',[
+    'Choose a clear, level space away from stairs and glass. Leave a clear path between two walls. Walk and reach gently. Never strike the wall.',
+    'Allow spatial data. Quest will reuse a saved scan or ask you to complete Space Setup. The game keeps room data on your headset.',
+    'Aim and pinch or use a trigger to place each button.'
+  ],'Enter room',startXR,'Cancel');
+}
+function startXR(){
+  if(inRoom)return;
+  closeDialog();audioInit();inRoom=true;scan.disabled=true;
+  enterRoom({
+    sound,status:message=>scan.title=message,
+    finish:error=>{
+      inRoom=false;scan.disabled=false;scan.title='';
+      if(error)dialog('Room setup', [error], 'Try again',setup, 'Main menu');
+    }
+  });
+}
+scan.onclick=setup;
+const round=new Relay(),targets=['A','B'].map(id=>el('pad'+id)),hits=['A','B'].map(id=>el('hit'+id));
+let animationId=0;
+function clock(){
+  el('time').textContent=(round.elapsed(performance.now())/1000).toFixed(2);
+  if(!round.done&&!play.hidden)animationId=requestAnimationFrame(clock);
+}
+function refresh(){
+  el('instruction').textContent=round.done?'Complete!':'Tap '+nameOf(round.next);
+  el('score').textContent=round.count+' / '+goal+' taps';
+  el('marks').replaceChildren(...Array.from({length:goal},(_,i)=>{
+    const t=document.createElement('i');if(i<round.count)t.className='filled';return t;
+  }));
+  el('prompt').textContent=round.done?'Six taps complete. Play again to beat your time.':
+    round.count?'Follow the lit button.':'Click the lit button or use the A and B keys. The clock starts with A.';
+  el('again').querySelector('span').textContent=round.done?'Play again':'Restart';
+  for(let i=0;i<2;i++){
+    hits[i].hidden=round.done;
+    targets[i].classList.toggle('dim',!round.done&&round.next!==i);
+    targets[i].classList.toggle('lit',!round.done&&round.next===i);
+    hits[i].setAttribute('aria-disabled',String(round.next!==i));
+    hits[i].tabIndex=i===round.next?0:-1;
+  }
+  if(round.done)el('again').focus({preventScroll:true});
+}
+function practice(){
+  closeDialog();audioInit();sound('start');
+  home.hidden=true;play.hidden=false;round.reset();
+  targets.forEach(t=>t.classList.remove('tapped'));
+  cancelAnimationFrame(animationId);refresh();clock();
+}
+function leave(){
+  cancelAnimationFrame(animationId);play.hidden=true;home.hidden=false;
+  for(const t of targets)t.classList.remove('lit','dim','tapped');
+  hits.forEach(h=>h.hidden=true);el('practice').focus({preventScroll:true});
+}
+function tap(i){
+  if(play.hidden||round.done||modal.open)return;
+  if(!round.press(i,performance.now())){sound('off');return}
+  targets[i].classList.add('tapped');
+  setTimeout(()=>targets[i].classList.remove('tapped'),240);
+  sound(round.done?'win':nameOf(i));
+  if(round.done){cancelAnimationFrame(animationId);clock()}
+  refresh();
+  if(!round.done&&document.activeElement===hits[i])hits[round.next].focus({preventScroll:true});
+}
+hits.forEach((h,i)=>h.onclick=()=>tap(i));
+el('practice').onclick=practice;el('again').onclick=practice;el('quit').onclick=leave;
+window.addEventListener('keydown',e=>{
+  if(play.hidden||modal.open||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+  switch(e.key.toLowerCase()){
+    case 'a':tap(0);break;
+    case 'b':tap(1);break;
+    case 'r':practice();break;
+    case 'escape':leave();break;
+  }
+});
+
+})();</script>
+</body></html>
