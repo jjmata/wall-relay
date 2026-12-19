@@ -1,0 +1,102 @@
+<svg id="room" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 680" aria-label="Two arcade buttons on separate walls" fill="none" stroke="#131f37" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+ <pattern id="speck" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(30)"><circle cx="2.5" cy="2.5" r="1.25" fill="#1b3054" stroke="none"/></pattern>
+ <pattern id="stripes" width="22" height="14" patternUnits="userSpaceOnUse" patternTransform="skewX(-27)"><rect width="10" height="14" fill="#131f37" stroke="none"/></pattern>
+ <g id="screw" stroke-width="2.6"><circle r="6.2" fill="#f3f6ec"/><path d="M-2 2L2 -2"/></g>
+ <g id="flare"><path d="M0 -24Q2 -3 18 0Q2 3 0 24Q-2 3 -18 0Q-2 -3 0 -24Z" fill="#ffda40" stroke-width="3.5"/></g>
+ <g id="wallbits">
+   <path d="M0 0H305V267H0Z" stroke-width="4.3"/>
+   <path d="M6 5H300M5 6V259" stroke="#fff" opacity=".64" stroke-width="5"/>
+   <path d="M0 232H305V268H0Z" fill="#789bc8"/>
+   <path d="M0 240H305" stroke="#131f37" stroke-width="2.8"/>
+   <path d="M36 0V232M267 0V232M36 26H267M36 206H267M0 114H36M267 114H305" stroke-width="2.35"/>
+   <path d="M36 195V206H267V26H256V195Z" fill="#172846" opacity=".17" stroke="none"/>
+   <path d="M0 157L74 232H0ZM196 0L305 100V0Z" fill="url(#speck)" opacity=".24" stroke="none"/>
+   <use href="#screw" x="18" y="17"/><use href="#screw" x="287" y="17"/><use href="#screw" x="18" y="214"/><use href="#screw" x="287" y="214"/>
+   <path d="M68 135V157Q68 176 82 176H110Q126 176 126 193V244" stroke-width="13"/>
+   <path d="M68 135V157Q68 176 82 176H110Q126 176 126 193V244" stroke="#f9fdff" stroke-width="6"/>
+   <path d="M49 49H82M49 57H72M229 182H253M237 190H253" stroke-width="3"/>
+   <rect x="112" y="225" width="28" height="28" rx="5" fill="#586d90"/>
+   <path d="M118 234H134M118 242H134" stroke-width="3"/>
+   <rect x="167" y="241" width="78" height="16" rx="5" fill="#243a60" stroke-width="2.8"/>
+   <path d="M174 249H207M217 249H224" stroke="#fff6cf" stroke-width="4"/>
+ </g>
+ <g id="grate" stroke-width="3"><path d="M0 0v9M8 0v9M16 0v9M24 0v9M32 0v9M40 0v9M48 0v9M56 0v9M64 0v9M72 0v9"/></g>
+ <g id="baseSide">
+  <path d="M0 0H330V40H0Z" fill="#5474a6"/>
+  <path d="M0 0H330V11H0Z" fill="#e6f6ff" stroke-width="3.5"/>
+  <path d="M240 11V40H318V11" fill="#788db4" stroke-width="3"/>
+  <use href="#grate" x="30" y="21"/><use href="#screw" x="222" y="25"/><use href="#screw" x="303" y="25"/>
+  <path d="M255 26h27" stroke-width="9"/><path d="M255 26h27" stroke="#fcda3d" stroke-width="4"/>
+ </g>
+ <g id="plinth">
+  <circle r="100" cy="8" cx="2" fill="url(#speck)" stroke="none" opacity=".54"/>
+  <circle r="95" fill="#566e94" stroke-width="5"/>
+  <circle r="91" cx="0" cy="-6" fill="#fffcec" stroke-width="5"/>
+  <circle r="81" cy="-6" fill="#3b5273" stroke-width="3"/>
+  <circle r="78" cy="-6" stroke="#c4d3e0" stroke-width="4" stroke-dasharray="2 15.5"/>
+  <circle r="73" cy="-6" fill="#141f37"/>
+ </g>
+ <g id="cap">
+  <path d="M-67 0A67 67 0 0 0 67 0V-15H-67Z" fill="currentColor" stroke-width="5"/>
+  <circle r="67" cy="-15" stroke-width="5"/>
+  <path d="M-54 -30 A 55 55 0 0 1 -24 -65 M-12 -69 L -5 -70" stroke="#fffcea" stroke-width="6.5" fill="none"/>
+  <path d="M33 30Q56 15 56 -12" stroke="currentColor" stroke-width="5" fill="none"/>
+ </g>
+</defs>
+<!-- Ground shadow, floating sparks and chassis -->
+<path d="M52 507L384 364L735 526L392 670Z" fill="#172744" opacity=".13" stroke="none"/>
+<path d="M24 509L329 375L680 522L375 656Z" fill="url(#speck)" opacity=".28" stroke="none"/>
+<g class="spark"><use href="#flare" transform="translate(101 107) scale(1.18)"/><use href="#flare" transform="translate(138 73) scale(.55)"/><use href="#flare" transform="translate(721 489) scale(1.45)"/><use href="#flare" transform="translate(668 543) scale(.7)"/></g>
+<path d="M647 68l-16 42m62-25l-36 36m61 11l-38 10M46 391l-20 -4m24 23l-30 14" stroke-width="7"/>
+<path d="M60 465L390 315L720 465V507L390 657L60 507Z" fill="#131f37" stroke-width="6"/>
+<use href="#baseSide" transform="matrix(1 .455 0 1 60 460)"/>
+<use href="#baseSide" transform="matrix(-1 .455 0 1 720 460)"/>
+<path d="M60 460L390 310L720 460L390 610Z" fill="#b5d8fa" stroke-width="5.5"/>
+<g transform="matrix(1 .455 -1 .455 390 310)">
+  <path d="M0 0H330V330H0Z" fill="#a3c6f2"/>
+  <path d="M25 25H305V305H25Z" fill="#dfedff" stroke-width="3.5"/>
+  <path d="M25 25L305 25V305L279 279H56V52Z" fill="#c8def4" stroke="none"/>
+  <path d="M25 25V305H305M80 25V305M135 25V305M195 25V305M250 25V305M25 80H305M25 135H305M25 195H305M25 250H305" stroke="#627fa3" stroke-width="2.1"/>
+  <path d="M25 25H305L305 78H78V305H25Z" fill="#415f8e" opacity=".25" stroke="none"/>
+  <circle cx="165" cy="165" r="100" stroke-width="5" stroke="#fffeee"/>
+  <circle cx="165" cy="165" r="87" stroke-dasharray="8 11" stroke-width="3" stroke="#627fa3"/>
+  <circle cx="165" cy="165" r="38" fill="#edf4fc" stroke-width="3.5"/>
+  <path d="M25 290V305H78M305 78V25H290M249 305H305V249" stroke-width="5"/>
+  <path d="M137 318H221M318 137V221" stroke-width="10"/>
+  <path d="M137 318H221M318 137V221" stroke="#f9cd36" stroke-width="5" stroke-dasharray="9 8"/>
+</g>
+<!-- The two wall faces are also the placement controls in practice. -->
+<g id="sideA" class="wallTarget">
+  <path d="M60 460V178L82 166L390 25V51L85 449Z" fill="#6989b8" stroke-width="5"/>
+  <path d="M60 178L390 25L410 35L85 192Z" fill="#fcfcef"/>
+  <use href="#wallbits" transform="matrix(1 -.455 0 1 85 190)" fill="#dbeafa"/>
+  <path d="M60 178L85 190V457L60 460ZM60 420L85 432M60 224L85 237" fill="#799ac2"/>
+</g>
+<g id="sideB" class="wallTarget">
+  <path d="M720 460V178L390 25V51L695 449Z" fill="#6989b8" stroke-width="5"/>
+  <path d="M720 178L390 25L369 35L695 192Z" fill="#f8f9ed"/>
+  <use href="#wallbits" transform="matrix(-1 -.455 0 1 695 190)" fill="#a6c9f4"/>
+  <path d="M720 178L695 190V457L720 460ZM720 420L695 432M720 224L695 237" fill="#6883b2"/>
+</g>
+<path d="M380 319V53l10 -6 10 6v266l-10 6Z" fill="#7693bd" stroke-width="3.3"/>
+<path d="M390 52V322" stroke-width="3.4"/>
+<path d="M357 40L390 25L423 40L390 56Z" fill="#ffdc4c"/>
+<g id="path">
+  <path d="M239 298Q212 414 390 445Q568 414 541 298" stroke="#fff" stroke-width="12" opacity=".85"/>
+  <path class="route" d="M239 298Q212 414 390 445Q568 414 541 298" stroke-width="6.5" stroke-dasharray="8 16"/>
+  <g class="bolt"><path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#141f37" stroke-width="6" transform="translate(1 5)"/>
+  <path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#ffdc39" stroke-width="5"/>
+  <path d="M379 402L391 383H402" stroke="#fff5b4" stroke-width="6"/></g>
+</g>
+<g id="padA" class="pad" transform="matrix(.95 -.405 0 1 246 260)">
+  <use href="#plinth" x="-7" y="-9"/>
+  <g class="pressable"><use href="#cap" fill="#ff552d" color="#bd3025" x="7" y="12"/>
+  <path d="M-25 25L-4 -36H19L40 25H20L17 14H-3L-6 25ZM1 1H13L7 -20Z" fill="#fffbe8" stroke="none" fill-rule="evenodd"/></g>
+</g>
+<g id="padB" class="pad" transform="matrix(.95 .405 0 1 534 260)">
+  <use href="#plinth" x="7" y="-9"/>
+  <g class="pressable"><use href="#cap" fill="#23baff" color="#1266c7" x="-7" y="12"/>
+  <path d="M-34 -36H-4Q18 -36 18 -20Q18 -10 9 -7Q21 -4 21 8Q21 25 -2 25H-34ZM-16 -23V-12H-6Q0 -12 0 -18Q0 -23 -6 -23ZM-16 0V12H-5Q2 12 2 6Q2 0 -5 0Z" fill="#fffbe8" stroke="none" fill-rule="evenodd"/></g>
+</g>
+</svg>

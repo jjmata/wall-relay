@@ -1,0 +1,23 @@
+<svg viewBox="0 0 493 265" xmlns="http://www.w3.org/2000/svg" fill-rule="evenodd" stroke-linejoin="round" aria-hidden="true">
+<defs>
+ <path id="a" d="M0 100L27 0H76L103 100H66L63 82H39L35 100ZM43 60H58L51 24Z"/>
+ <path id="l" d="M0 0H34V72H71V100H0Z"/>
+ <g id="name" stroke="#131f37" stroke-width="6">
+   <path d="M0 0H49Q91 0 91 33Q91 55 73 62L95 100H56L39 69H34V100H0ZM34 26V46H46Q57 46 57 36Q57 26 46 26Z"/>
+   <path transform="translate(98)" d="M0 0H79V26H34V37H74V61H34V74H80V100H0Z"/>
+   <use href="#l" x="187"/><use href="#a" x="264"/>
+   <path transform="translate(347)" d="M0 0H39L53 35L68 0H105L70 63V100H35V63Z"/>
+ </g>
+</defs>
+<g transform="translate(48 28) skewY(-3.5) skewX(-10)">
+ <g fill="#131f37" transform="scale(1.05 1.06)">
+ <path d="M0 0H35L40 59L53 0H85L98 59L103 0H137L121 100H79L69 53L58 100H16Z"/>
+ <use href="#a" x="124"/><use href="#l" x="233"/><use href="#l" x="313"/>
+ </g>
+ <g transform="translate(0 119)">
+ <use href="#name" fill="#131f37" y="8" x="-2"/>
+ <use href="#name" fill="#ff562e"/>
+ </g>
+ <path d="M411 75L442 43M425 91L471 81M397 52L403 21" stroke-linecap="round" stroke="#131f37" stroke-width="8"/>
+</g>
+</svg>
