@@ -45,6 +45,35 @@ void main(){
     outColor = vec4(aux, .9);
     return;
   }
+  if(kind == 4){
+    // Coordinates are metres across the beam and metres along its axis.
+    // Use derivatives of signed distance to antialias even at the centre.
+    float r = abs(aux.x), aa = clamp(.55 * fwidth(aux.x), .00045, .008);
+    float heat = aux.z;
+    float flow = .5 + .5 * cos(aux.y * 8. - timeSec * 5.);
+    float core = 1. - smoothstep(.005 - aa, .005 + aa, r);
+    float rim = 1. - smoothstep(.010 - aa, .011 + aa, r);
+    float halo = exp(-r * 65.) * (1. - smoothstep(.043, .062, r));
+    vec3 fire = mix(vec3(1.,.048,.012), vec3(1.,.64,.045), heat);
+    vec3 light = mix(vec3(1.,.82,.65), vec3(1.,1.,.97), max(heat,flow * flow));
+    vec3 colour = mix(fire,light,core);
+    float alpha = max(rim, halo * (.88 + .1 * flow + .8 * heat));
+    outColor = vec4(colour, min(alpha,1.) * (state == 1 ? 1. : .4));
+    return;
+  }
+  if(kind == 5){
+    // End fittings: matte housing, brushed rim, luminous ring and lens.
+    vec3 n = normalize(aux);
+    float light = max(0.,dot(n,normalize(vec3(-.4,.8,.6))));
+    vec3 colour = (part == 1 ? vec3(.54,.65,.77) : vec3(.09,.13,.21)) * (.61 + .85 * light);
+    if(part >= 2){
+      colour = mix(vec3(1.,.12,.03),vec3(1.,.88,.18),press);
+      if(part == 3) colour = mix(colour,vec3(1.),.7);
+      if(state == 0) colour *= .5;
+    }
+    outColor = vec4(colour,1.);
+    return;
+  }
   // 0 placement, 1 active, 2 standby, 3 completed
   bool standby = state == 2;
   float wave = .5 + .5 * sin(timeSec * 4.);
@@ -120,26 +149,73 @@ function multiply(out,a,b) {
 
 // The rings, bevels, lip and spring-loaded key share one revolved mesh.
 function buttonMesh() {
-  const result = [];
-  const profile = [
+  return revolvedMesh([
     // Radius, height, material of the segment ending at this point.
     [.196,0], [.203,.008,0], [.203,.018,0], [.199,.024,1], [.193,.028,1],
     [.186,.028,2], [.178,.028,3], [.175,.028,1], [.161,.028,4],
     [.161,.015,4], [.144,.015,4], [.157,.018,5], [.157,.051,5],
     [.156,.057,5], [.151,.063,5], [.143,.067,5], [.135,.068,5], [0,.068,6]
-  ];
+  ],80);
+}
+
+function emitterMesh() {
+  return revolvedMesh([
+    [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
+    [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
+    [.013,.026,0], [.009,.028,2], [0,.028,3]
+  ],24);
+}
+
+function revolvedMesh(profile,sides) {
+  const result = [];
   for(let j=1;j<profile.length;j++){
     const [r,z,mat] = profile[j], [r0,z0] = profile[j-1];
     function corner(i,r1,z1){
-      const a=i*Math.PI/40, x=Math.cos(a), y=Math.sin(a);
+      const a=i*2*Math.PI/sides, x=Math.cos(a), y=Math.sin(a);
       result.push(r1*x,r1*y,z1, (z-z0)*x,(z-z0)*y,r0-r1,mat);
     }
-    for(let i=0;i<80;i++){
+    for(let i=0;i<sides;i++){
       corner(i,r0,z0); corner(i+1,r0,z0); corner(i,r,z);
       if(r>0){ corner(i,r,z); corner(i+1,r0,z0); corner(i+1,r,z); }
     }
   }
   return result;
+}
+
+// A rigid frame whose +Z points from the emitter into the play area.
+// Choose a stable lateral axis for vertical beams as well as sloped ones.
+function emitterPose(m,a,b){
+  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
+  const length=Math.hypot(dx,dy,dz);
+  if(!(length>.06))return false;
+  const x=dx/length,y=dy/length,z=dz/length;
+  const d=Math.hypot(x,z),u=d>0?z/d:1,v=d>0?-x/d:0;
+  m[0]=u; m[1]=0; m[2]=v;
+  m[4]=y*v; m[5]=z*u-x*v; m[6]=-y*u;
+  m[8]=x; m[9]=y; m[10]=z;
+  m.set(a,12);
+  return true;
+}
+
+// One ribbon per beam per eye. Its centre line stays fixed in physical space.
+// Only the direction of the transverse glow changes with the eye position.
+function beamMesh(beams,eye){
+  const data=[];
+  for(const {from:a,to:b,heat=0} of beams){
+    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],len=Math.hypot(x,y,z);
+    if(!(len>.06))continue;
+    const ex=eye[12]-a[0],ey=eye[13]-a[1],ez=eye[14]-a[2];
+    const u=y*ez-z*ey,v=z*ex-x*ez,w=x*ey-y*ex;
+    const size=Math.hypot(u,v,w);
+    if(size<1e-7)continue; // Looking precisely down the beam at its end cap.
+    function vertex(end,r){
+      const t=end?1-.028/len:.028/len, k=r/size;
+      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,0);
+    }
+    vertex(0,-.062);vertex(1,-.062);vertex(1,.062);
+    vertex(1,.062);vertex(0,.062);vertex(0,-.062);
+  }
+  return data;
 }
 
 function quad(w,h,z,part) {
@@ -166,17 +242,17 @@ function letterCanvas(letter) {
 }
 
 function paintHud(ctx,{title,detail,progress,accent}){
-  const color = accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
+  const color = accent==='hit' ? '#ffd849' : accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
   ctx.clearRect(0,0,1024,244);
   ctx.beginPath();
   ctx.roundRect(3,3,1018,238,36);
   ctx.fillStyle='rgba(10,22,39,.95)';
   ctx.fill();
   ctx.lineWidth=4;
-  ctx.strokeStyle='rgba(238,251,255,.58)';
+  ctx.strokeStyle=accent==='hit' ? color : 'rgba(238,251,255,.58)';
   ctx.stroke();
   ctx.textAlign='center';
-  ctx.fillStyle='#fffdf4';
+  ctx.fillStyle=accent==='hit' ? color : '#fffdf4';
   ctx.font='900 64px Arial,sans-serif';
   ctx.fillText(title,512,90,948);
   ctx.fillStyle='#eef7fc';
@@ -294,6 +370,7 @@ export function makeRenderer(gl) {
   }
   const button=mesh(buttonMesh()), glow=mesh(quad(.6,.6,.004,7));
   const panel=mesh(quad(.88,.21,0,0)), guides=mesh(), lines=mesh();
+  const emitter=mesh(emitterMesh()), ribbons=mesh(), capPose=new Float32Array(identity);
   const hudCtx=createSurface(1024,244);
   gl.activeTexture(gl.TEXTURE0);
   const hudImage=image(hudCtx.canvas);
@@ -313,9 +390,9 @@ export function makeRenderer(gl) {
   }
 
   function draw(view,items,time) {
-    const {walls=[],pads=[],rays=[],tips=[],hud}=items;
+    const {walls=[],pads=[],rays=[],tips=[],beams=[],armed=false,hud}=items;
     gl.activeTexture(gl.TEXTURE0);
-    // Both eyes share dynamic vertices and the same HUD texture.
+    // Both eyes share guide vertices and the same HUD texture.
     if(time!==lastTime || items!==previous){
       stream(guides,scanMesh(walls));
       stream(lines,pointerMesh(walls,rays,tips));
@@ -361,6 +438,21 @@ export function makeRenderer(gl) {
     gl.disable(gl.CULL_FACE);
     gl.depthMask(true);
     render(lines,3,identity);
+    if(beams.length){
+      gl.uniform1i(uniforms.state,armed?1:0);
+      gl.enable(gl.CULL_FACE);
+      for(const {from,to,heat=0} of beams){
+        gl.uniform1f(uniforms.press,heat);
+        if(emitterPose(capPose,from,to))render(emitter,5,capPose);
+        if(emitterPose(capPose,to,from))render(emitter,5,capPose);
+      }
+      gl.disable(gl.CULL_FACE);
+      // Draw translucent light after solid surfaces, before the HUD.
+      gl.depthMask(false);
+      stream(ribbons,beamMesh(beams,view.transform.matrix));
+      render(ribbons,4,identity);
+      gl.depthMask(true);
+    }
     gl.disable(gl.DEPTH_TEST);
     if(hud){
       gl.bindTexture(gl.TEXTURE_2D,hudImage);

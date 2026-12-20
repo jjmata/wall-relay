@@ -39,8 +39,12 @@ export function wallFor(plane,m){
   return {plane,m,normal:unit([m[4],m[5],m[6]]),points};
 }
 export function sameWall(a,b){
-  return a.plane===b.plane || (Math.abs(dot(a.normal,b.normal))>.987 &&
-    Math.abs(dot(sub(a.center,b.center),a.normal))<.22);
+  if(a.plane && a.plane===b.plane)return true;
+  const delta=sub(a.center,b.center);
+  // Live depth normals can wobble a few degrees on a textured wall.
+  const live=!a.plane||!b.plane;
+  return Math.abs(dot(a.normal,b.normal))>(live ? .94 : .987) &&
+    Math.min(Math.abs(dot(delta,a.normal)),Math.abs(dot(delta,b.normal)))<(live ? .32 : .22);
 }
 // Point in an arbitrary wall polygon with a rim margin, in XRPlane local XZ.
 export function contains(polygon,x,z,margin=0){
@@ -55,6 +59,25 @@ export function contains(polygon,x,z,margin=0){
   }
   return inside;
 }
+function checkPlacement(hit,first){
+  const {center,plane,local,t}=hit;
+  if(first&&sameWall(first,hit))hit.problem='Choose a different wall';
+  else if(center[1]<.72 || center[1]>1.72)hit.problem='Aim between waist and shoulder height';
+  else if(plane&&!contains(plane.polygon,local[0],local[2],.23))hit.problem='Aim farther from the edge';
+  else if(first&&Math.hypot(first.center[0]-center[0],first.center[2]-center[2])<1.5)hit.problem='Place the buttons at least 1.5 m apart';
+  else if(t<.55)hit.problem='Step back from the wall';
+  return hit;
+}
+// A live hit yields a point and local +Y surface normal, without a room mesh.
+// Keep the point in the active floor space. A reference-space reset clears it.
+export function liveWall(m,origin,dir,first=null){
+  if(!m||Math.abs(m[5])>.21)return;
+  const center=xyz(m),delta=sub(center,origin),t=norm(delta);
+  const normal=unit([m[4],0,m[6]]);
+  if(!Number.isFinite(t)||t>8||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
+  const sign=dot(normal,dir)>0?-1:1;
+  return checkPlacement({center,normal:normal.map(v=>v*sign),t,problem:''},first);
+}
 export function aim(walls,origin,dir,first=null){
   let hit;
   for(const wall of walls){
@@ -67,13 +90,8 @@ export function aim(walls,origin,dir,first=null){
     if(!contains(plane.polygon,local[0],local[2]))continue;
     const sign=d>0?-1:1;
     hit={t,plane,local,center,sign,normal:normal.map(v=>v*sign),problem:''};
-    if(first&&sameWall(first,hit))hit.problem='Choose a different wall';
-    else if(center[1]<.72 || center[1]>1.72)hit.problem='Aim between waist and shoulder height';
-    else if(!contains(plane.polygon,local[0],local[2],.23))hit.problem='Aim farther from the edge';
-    else if(first&&Math.hypot(first.center[0]-center[0],first.center[2]-center[2])<1.5)hit.problem='Place the buttons at least 1.5 m apart';
-    else if(t<.55)hit.problem='Step back from the wall';
   }
-  return hit;
+  return hit&&checkPlacement(hit,first);
 }
 // The rendered face floats out from the wall. Contacts register before the face
 // so nobody has to strike a real surface with their hand or controller.

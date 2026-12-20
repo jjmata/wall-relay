@@ -76,3 +76,7 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
 }
 @media(max-width:375px){#about span{display:none}#about{width:39px;padding:0}button{font-size:.96rem;padding:.45em .72em}.platform{font-size:.78rem}p{font-size:.98rem}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+#play:not([hidden])~#stage,#play:not([hidden])~#stage #room,#play:not([hidden])~#stage .hit{touch-action:none}
+#cursor{pointer-events:none;position:absolute;transform:translate(-50%,-50%);width:15px;height:15px;border-radius:50%;background:var(--yellow);border:2px solid var(--ink);z-index:2;box-shadow:0 0 0 2px #fff9}
+#tripwires use[href="#tripwireLines"]{transition:opacity .2s}
+.off #tripwires use[href="#tripwireLines"]{opacity:.15}
