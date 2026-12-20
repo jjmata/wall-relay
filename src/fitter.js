@@ -1,12 +1,12 @@
 import {dot,step,unit} from './game.js';
-import {fitPatch} from './lasers.js';
+import {fitPatch,maxLasers} from './lasers.js';
 import {depthGLSL} from './depth.js';
 import {makeReadback} from './readback.js';
 
 // One row per possible socket. Sample more densely near the play area,
 // continuing beyond the visible fade to reach high roofs. Return only
 // contact corrections and normals, never an image of the room.
-const samples=192;
+const samples=192,maxEnds=2*maxLasers;
 const vertex=`#version 300 es
 void main(){
   gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
@@ -15,7 +15,7 @@ const fragment=`#version 300 es
 precision highp float;
 precision highp int;
 ${depthGLSL}
-uniform vec3 origin[10], direction[10];
+uniform vec3 origin[${maxEnds}], direction[${maxEnds}];
 uniform mat4 projection, view, camera;
 out vec4 result;
 
@@ -91,15 +91,17 @@ export function applyProbes(course,pixels,time){
 }
 
 export function makeFitter(gl,depth,program){
-  const pending=makeReadback(gl,samples,10),u={};
-  const origins=new Float32Array(30),directions=new Float32Array(30);
+  const pending=makeReadback(gl,samples,maxEnds),u={};
+  const origins=new Float32Array(3*maxEnds),directions=new Float32Array(3*maxEnds);
   let shader,next=0,disabled=false;
   function update(eye,now,course){
     if(disabled)return;
     try{
       const ready=pending.poll();
-      if(!course||!eye)return;
-      if(ready&&ready.tag.course===course&&now-ready.tag.time<400)
+      if(!course?.rays.length||!eye)return;
+      // A thumbstick change can reassign rows while a GPU read is in flight.
+      if(ready&&ready.tag.course===course&&now-ready.tag.time<400
+        &&ready.tag.rays.length===course.rays.length&&ready.tag.rays.every((ray,i)=>ray===course.rays[i]))
         applyProbes(course,ready.pixels,ready.tag.time);
       if(now<next||course.rays.every(r=>Number.isFinite(r.limit)))return;
       next=now+150;
@@ -123,7 +125,7 @@ export function makeFitter(gl,depth,program){
         gl.uniform3fv(u.origin,origins);
         gl.uniform3fv(u.direction,directions);
         gl.drawArrays(gl.TRIANGLES,0,3);
-      },{course,time:now});
+      },{course,rays:course.rays.slice(),time:now});
     }catch{dispose()} // Optional. Room polygons and hit tests still work.
   }
   function dispose(){

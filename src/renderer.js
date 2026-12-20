@@ -1,4 +1,4 @@
-import {beamPath,lensDepth} from './lasers.js';
+import {beamPath,lensDepth,maxLasers} from './lasers.js';
 import {makeDepth,depthGLSL} from './depth.js';
 import {makeOccluders} from './occluders.js';
 import {makeFitter} from './fitter.js';
@@ -280,7 +280,7 @@ function letterCanvas(letter) {
   return ctx.canvas;
 }
 
-function paintHud(ctx,{title,detail,progress,accent}){
+function paintHud(ctx,{title,detail,progress,accent,lasers}){
   const color = accent==='hit' ? '#ffd849' : accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
   ctx.clearRect(0,0,1024,244);
   ctx.beginPath();
@@ -297,6 +297,20 @@ function paintHud(ctx,{title,detail,progress,accent}){
   ctx.fillStyle='#eef7fc';
   ctx.font='bold 39px Arial,sans-serif';
   ctx.fillText(detail,512,154,964);
+  if(lasers!==undefined){
+    ctx.textAlign='left';
+    ctx.font='bold 36px Arial,sans-serif';
+    ctx.fillStyle='#fffdf4';
+    ctx.fillText('Thumbstick ↑ ↓    '+lasers+' laser'+(lasers===1?'':'s'),54,214,420);
+    const stride=480/maxLasers;
+    for(let i=0;i<maxLasers;i++){
+      ctx.beginPath();
+      ctx.roundRect(497+i*stride,191,stride-7,20,6);
+      ctx.fillStyle=i<lasers?'#ff6946':'#435367';
+      ctx.fill();
+    }
+    return;
+  }
   for(let i=0;i<6;i++){
     ctx.beginPath();
     ctx.roundRect(50+i*156,191,144,14,7);
@@ -451,7 +465,7 @@ export function makeRenderer(gl,session) {
       previous=items;
     }
     if(hud){
-      const key=[hud.title,hud.detail,hud.progress,hud.accent].join('|');
+      const key=[hud.title,hud.detail,hud.progress,hud.accent,hud.lasers].join('|');
       if(lastHud!==key){
         paintHud(hudCtx,hud);
         updateImage(hudImage,hudCtx.canvas);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildCourse,fitCourse,fitPatch,fitSight} from '../src/lasers.js';
-import {applyProbes} from '../src/fitter.js';
+import {applyProbes,makeFitter} from '../src/fitter.js';
 import {step,norm,sub} from '../src/game.js';
 
 const hall=()=>buildCourse([
@@ -76,4 +76,48 @@ test('viewer hits without a depth texture stay local and reject low furniture',(
   assert.ok(Math.abs(ray.limit-7)<1e-5);
   assert.equal(ray.beam.toNormal[1],-1);
   assert.equal(course.beams[4].toNormal,null);
+});
+
+test('preview probes handle zero beams, a twentieth end and an in-flight change of count',()=>{
+  const eye={transform:{inverse:{}}},uniforms={};
+  let draws=0,shaderSource='',height=0,size=0;
+  const gl={
+    FRAMEBUFFER_COMPLETE:1,ALREADY_SIGNALED:2,
+    createFramebuffer:()=>({}),createTexture:()=>({}),createBuffer:()=>({}),
+    bindTexture(){},bindFramebuffer(){},bindBuffer(){},framebufferTexture2D(){},
+    checkFramebufferStatus:()=>1,isEnabled:()=>false,texStorage2D(){},
+    bufferData(_,bytes){size=bytes},viewport(x,y,w,h){height=h},
+    useProgram(){},getUniformLocation:(_,key)=>key,uniformMatrix4fv(){},
+    uniform3fv(key,array){uniforms[key]=array.slice()},drawArrays(){draws++},
+    readPixels(){},fenceSync:()=>({}),flush(){},bindVertexArray(){},clientWaitSync:()=>2,
+    getBufferSubData(_,offset,pixels){patch(pixels,19,7,[0,-1,0])},
+    deleteSync(){},deleteBuffer(){},deleteTexture(){},deleteFramebuffer(){},deleteProgram(){}
+  };
+  const fitter=makeFitter(gl,{bind(){}},(_,vs,fs)=>{shaderSource=fs;return {}});
+  const course={rays:[]};
+  fitter.update(eye,0,course);
+  assert.equal(shaderSource,'');
+  assert.equal(draws,0);
+  const rays=[...hall().rays,...hall().rays];
+  course.rays=rays;
+  fitter.update(eye,150,course);
+  assert.match(shaderSource,/origin\[20\], direction\[20\]/);
+  assert.equal(height,20);
+  assert.equal(size,192*20*4);
+  assert.deepEqual(uniforms.direction.slice(57),new Float32Array(rays[19].dir));
+  assert.deepEqual(uniforms.origin.slice(57),new Float32Array(rays[19].origin));
+  course.rays=rays.slice(0,2);
+  fitter.update(eye,300,course);
+  assert.ok(uniforms.direction.slice(6).every(x=>x===0));
+  course.rays=rays;
+  for(const now of [450,600,750])fitter.update(eye,now,course);
+  assert.equal(rays[19].limit,Infinity);
+  fitter.update(eye,900,course);
+  assert.ok(Math.abs(rays[19].limit-7)<.002);
+  assert.equal(rays[9].limit,Infinity);
+  course.rays=[];
+  const before=draws;
+  fitter.update(eye,1050,course);
+  assert.equal(draws,before);
+  fitter.dispose();
 });

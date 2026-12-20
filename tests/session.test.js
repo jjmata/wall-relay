@@ -337,6 +337,97 @@ for(const event of ['reset','end'])test('preview '+event+' cancels unresolved wo
   if(event==='reset')assert.match(tick().hud.title,/place button A/i);
 });
 
+test('either thumbstick changes one laser per flick in preview, then locks during play and retry',async()=>{
+  const {tick,press,move,look,session,pointer}=await headset();
+  const right=[0,0,0,0],left=[0,0,0,0],pulses=[];
+  function pad(axes){return {axes,hapticActuators:[{pulse:()=>pulses.push(axes)}]}}
+  pointer.gamepad=pad(right);
+  const other={...pointer,handedness:'left',gamepad:pad(left)};
+  session.inputSources.push(other);
+  tick();press();tick(600);
+  right[3]=-1;
+  press(true);
+  assert.equal(tick(600).hud.lasers,5); // stick held before placement
+  right[3]=0;tick();
+  right[1]=1;right[2]=1;right[3]=-.74;
+  assert.equal(tick().hud.lasers,5); // touchpad and mostly sideways tilt
+  right[2]=0;right[3]=-.98;
+  const six=tick();
+  assert.equal(six.beams.length,6);
+  assert.match(six.hud.detail,/\/12 ends fitted/);
+  assert.equal(tick(1500).hud.lasers,6);
+  right[3]=-.45;tick();right[3]=-1;
+  assert.equal(tick().hud.lasers,6);
+  right[3]=0;tick();
+  left[3]=1;
+  assert.equal(tick().hud.lasers,5);
+  assert.deepEqual(pulses,[right,left]);
+  left[3]=0;tick();
+  look([0,1.6,-1.4]);move(false);
+  const armed=tick(600);
+  assert.equal(armed.armed,true);
+  assert.equal(armed.hud.lasers,undefined);
+  right[3]=-1;
+  assert.equal(tick().beams.length,5);
+  right[3]=0;
+  const {from,to}=armed.beams[2];
+  look(from.map((x,i)=>(x+to[i])/2));
+  assert.equal(tick().hud.accent,'hit');
+  left[3]=1;
+  assert.equal(tick().beams.length,5);
+  assert.equal(tick().hud.lasers,undefined);
+});
+
+test('laser count spans 0 to 10, survives replay and can be adjusted again after finishing',async()=>{
+  const {tick,press,move,look,pointer}=await headset();
+  const axes=[0,0];
+  pointer.gamepad={axes};
+  const flick=y=>{axes[1]=0;tick();axes[1]=y;return tick()};
+  tick();press();tick(600);press(true);tick();
+  for(let n=6;n<=10;n++)assert.equal(flick(-1).beams.length,n);
+  assert.match(flick(-1).hud.detail,/\/20 ends fitted/);
+  for(let n=9;n>=0;n--)assert.equal(flick(1).beams.length,n);
+  assert.match(flick(1).hud.detail,/buttons only/i);
+  axes[1]=0;
+  for(let i=0;i<6;i++){
+    move(Boolean(i%2));
+    look([0,1.6,0]);
+    const items=tick(500);
+    assert.equal(items.hud.progress,i+1);
+    assert.equal(items.beams.length,0);
+    assert.equal(items.armed,false);
+  }
+  move();tick(1000);
+  const preview=flick(-1);
+  assert.equal(preview.hud.lasers,1);
+  assert.equal(preview.hud.progress,0);
+  assert.equal(preview.pads.length,2);
+  assert.equal(preview.beams.length,1);
+  assert.match(preview.hud.detail,/\/2 ends fitted/);
+  move(false);look([0,1.6,-1.4]);
+  assert.equal(tick(500).armed,true);
+});
+
+test('removing and restoring a beam releases its outstanding hit tests without losing the others',async()=>{
+  const {tick,press,pointer,result,session}=await headset({mapped:false,live:true,probes:true});
+  const axes=[0,0,0,0];
+  pointer.gamepad={axes};
+  tick();await Promise.resolve();press();tick(600);press(true);tick();
+  const initial=result.probes.slice();
+  assert.equal(initial.length,result.preview.rays.filter(ray=>!Number.isFinite(ray.limit)).length);
+  axes[3]=-1;tick();
+  const added=result.probes.slice(initial.length);
+  assert.ok(added.length);
+  axes[3]=0;tick();axes[3]=1;tick();
+  axes[3]=0;tick();axes[3]=-1;tick();
+  assert.equal(result.probes.length,initial.length+added.length*2);
+  for(const p of result.probes)p.ready();
+  await Promise.resolve();tick();
+  for(const p of result.probes)assert.equal(p.cancels,added.includes(p)?1:0);
+  await session.end();
+  assert.ok(result.probes.every(p=>p.cancels===1));
+});
+
 for(const hand of [false,true])test('saved room, placement, full relay and replay using '+(hand?'finger tips':'controller grips'),async()=>{
   const {tick,move,press,result,session,ref,look}=await headset({hand});
   assert.equal(tick().pads[0].state,'ghost');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aim, dot, norm, step, sub, wallFor} from '../src/game.js';
-import {buildCourse, fitCourse, fitLiveEnd, distanceSquared, LaserAlarm} from '../src/lasers.js';
+import {buildCourse, setLaserCount, fitCourse, fitLiveEnd, distanceSquared, LaserAlarm} from '../src/lasers.js';
 
 const ceiling=2.45;
 function wall(x,z,nx,nz,r,height=ceiling){
@@ -135,9 +135,29 @@ function walk(beams,points){
   return alarm.strikes;
 }
 
-test('a straight walk trips the alarm but sidestepping and ducking clears both directions',()=>{
+test('adjusting the laser count keeps existing sockets and the number of active alarm lines in sync',()=>{
+  const course=buildCourse(pair,walls,1.67,ceiling);
+  const original=course.beams.slice();
+  const surfaces=walls.concat(roof(ceiling));
+  for(const n of [6,7,8,9,10,11,9,8,7,6,5,4,3,2,1,0,-1,5]){
+    const count=Math.max(0,Math.min(n,10)),previous=course.beams;
+    setLaserCount(course,n,surfaces);
+    assert.equal(course.beams.length,count);
+    assert.equal(course.rays.length,count*2);
+    assert.equal(new Set(course.beams).size,count);
+    assert.equal(previous.filter(b=>course.beams.includes(b)).length,Math.min(previous.length,count));
+    for(const ray of course.rays){
+      assert.ok(course.beams.includes(ray.beam));
+      assert.ok(Number.isFinite(ray.limit));
+    }
+    if(count>=5)original.forEach((b,i)=>assert.equal(course.beams[i],b));
+    if(!count)assert.equal(walk(course.beams,[[-1.4,1.67,0],[1.4,1.67,0]]),0);
+  }
+});
+
+for(const count of [1,2,3,4,5,6,7,8,9,10])test('a course with '+count+' beam(s) allows a sidestep and duck in both directions',()=>{
   for(const h of [1.35,1.67,1.92]){
-    const {beams}=buildCourse(pair,walls,h,ceiling);
+    const {beams}=buildCourse(pair,walls,h,ceiling,[],[],count);
     const path=[[-1.4,h,0],[-1.15,h-.07,.44],[-.58,h-.15,.44],
       [-.30,h-.38,.19],[.30,h-.38,-.19],[.58,h-.15,-.44],
       [1.15,h-.07,-.44],[1.4,h,0]];
@@ -148,9 +168,9 @@ test('a straight walk trips the alarm but sidestepping and ducking clears both d
   }
 });
 
-test('compact opposing walls leave a passable opening on one side',()=>{
+for(const count of [5,10])test('compact opposing walls leave a passable opening with '+count+' lasers',()=>{
   const mounts=[{center:[-.75,1.1,0],normal:[1,0,0]},{center:[.75,1.1,0],normal:[-1,0,0]}];
-  const {beams}=buildCourse(mounts,[],1.6,ceiling);
+  const {beams}=buildCourse(mounts,[],1.6,ceiling,[],[],count);
   const path=[[-.39,1.6,0],[-.39,1.22,.42],[.39,1.22,.42],[.39,1.6,0]];
   assert.equal(walk(beams,path),0);
   assert.equal(walk(beams,[path[0],path.at(-1)]),1);

@@ -1,6 +1,6 @@
 import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,unit,liveWall} from './game.js';
 import {makeRenderer} from './renderer.js';
-import {buildCourse,fitCourse,fitLiveEnd,fitSight,LaserAlarm} from './lasers.js';
+import {buildCourse,setLaserCount,defaultLasers,maxLasers,fitCourse,fitLiveEnd,fitSight,LaserAlarm} from './lasers.js';
 
 const help='Look at a clear wall while aiming. If it stays invisible, check spatial data permissions in Quest Browser or update your room in Quest Space Setup.';
 const positionOf=pose=>pose && xyz(pose.transform.matrix);
@@ -86,6 +86,7 @@ export async function enterRoom({status,sound,finish}){
   let nextCheck=0,previewAt=0,sight=null;
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
   let pauseStart=null,inside=false,course=null,eyeHeight=0;
+  let laserCount=defaultLasers,stickReady=false;
   let noTarget=0;
   function stopRays(){
     sight=null;
@@ -99,8 +100,13 @@ export async function enterRoom({status,sound,finish}){
   // still resolve after reset or after the player has already armed A.
   function measureOpenEnds(){
     if(!session.requestHitTestSource||typeof XRRay==='undefined')return;
+    for(const [ray,{handle}] of probesByEnd){
+      if(course.rays.includes(ray))continue;
+      cancelHitTest(handle);
+      probesByEnd.delete(ray);
+    }
     for(const ray of course.rays){
-      if(Number.isFinite(ray.limit))continue;
+      if(Number.isFinite(ray.limit)||probesByEnd.has(ray))continue;
       const [x,y,z]=ray.origin,[dx,dy,dz]=ray.dir;
       const entry={handle:null};
       probesByEnd.set(ray,entry);
@@ -109,9 +115,39 @@ export async function enterRoom({status,sound,finish}){
         session.requestHitTestSource({space,offsetRay}).then(handle=>{
           if(probesByEnd.get(ray)===entry)entry.handle=handle;
           else cancelHitTest(handle);
-        }).catch(()=>probesByEnd.delete(ray));
+        }).catch(()=>{if(probesByEnd.get(ray)===entry)probesByEnd.delete(ray)});
       }catch{probesByEnd.delete(ray)}
     }
+  }
+  function adjustLasers(sources,now){
+    let owner,delta=0,centered=true;
+    for(const source of sources){
+      const axes=source.gamepad?.axes;
+      if(source.hand||!axes||axes.length<2)continue;
+      // WebXR reserves the first pair for the touchpad. A few controllers
+      // expose just the stick as a single pair.
+      const i=axes.length>=4?2:0;
+      const x=axes[i],y=axes[i+1];
+      if(Math.abs(y)>.3)centered=false;
+      if(Math.abs(y)<.7||Math.abs(y)<=Math.abs(x))continue;
+      const direction=y<0?1:-1;
+      if(delta&&delta!==direction){stickReady=false;return}
+      owner=source;delta=direction;
+    }
+    if(centered){stickReady=true;return}
+    if(!owner||!stickReady)return;
+    stickReady=false; // One change per flick, even if held through a phase change.
+    if(!course||held.size||(game.count&&!game.done))return;
+    const next=laserCount+delta;
+    if(next<0||next>maxLasers)return;
+    if(game.done){game.reset();alarm.clear();nextCheck=0}
+    laserCount=next;
+    setLaserCount(course,laserCount,[...observed.values()],[...seenMeshes.values()]);
+    if(laserCount)measureOpenEnds();
+    else stopRays();
+    previewAt=now;
+    armedAt=Math.max(armedAt,now+250);
+    vibrate([owner],.25,40);
   }
   function refinePreview(frame,now,viewer,depthMode){
     if(now>=nextCheck){
@@ -269,7 +305,7 @@ export async function enterRoom({status,sound,finish}){
       const pose=frame.getViewerPose(space);
       const dt=then===null?0:Math.min(now-then,120);then=now;
       if(!pose || session.visibilityState!=='visible' || pose.emulatedPosition){
-        pauseStart??=now;pending=[];held.clear();alarm.forget();return;
+        pauseStart??=now;pending=[];held.clear();stickReady=false;alarm.forget();return;
       }
       if(pauseStart!==null){
         if(game.start!==null&&!game.done)game.start+=Math.max(0,now-pauseStart);
@@ -285,6 +321,7 @@ export async function enterRoom({status,sound,finish}){
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
+      adjustLasers(sources,now);
       const depthMode=renderer.beginFrame(frame,space,pose.views,now,game.count?null:course);
 
       if(mounts.length<2){
@@ -318,7 +355,7 @@ export async function enterRoom({status,sound,finish}){
           if(mounts.length===2){
             stopRays();
             const geometry=[...observed.values()];
-            course=buildCourse(mounts,geometry,eyeHeight,[],furniture,readMeshes(frame,space,seenMeshes));
+            course=buildCourse(mounts,geometry,eyeHeight,[],furniture,readMeshes(frame,space,seenMeshes),laserCount);
             measureOpenEnds();
             previewAt=now;
             nextCheck=now+300;
@@ -340,7 +377,7 @@ export async function enterRoom({status,sound,finish}){
           if(palm)probes.push({id:src.hand,p:palm,radius:.073});
         }
         // Check contact before accepting a finish tap in the same frame.
-        if(game.count>0&&!game.done&&!alarm.retry&&alarm.check(course.beams,probes,now)){
+        if(laserCount&&game.count>0&&!game.done&&!alarm.retry&&alarm.check(course.beams,probes,now)){
           sound('alarm');vibrate(sources,.68,190);inside=true;armedAt=now+650;
         }
         const index=alarm.retry?1-game.next:game.next;
@@ -358,7 +395,7 @@ export async function enterRoom({status,sound,finish}){
         }
         const targetId=alarm.retry?1-game.next:game.next;
         inside=items.tips.some(p=>touching(mounts[targetId],p));
-        items.armed=game.count>0&&!game.done&&!alarm.retry;
+        items.armed=laserCount>0&&game.count>0&&!game.done&&!alarm.retry;
         items.beams=game.done?[]:course.beams;
         items.beams.forEach((beam,i)=>beam.heat=i===alarm.lastHit?Math.max(0,1-(now-alarm.at)/1150):0);
         if(game.done){
@@ -370,18 +407,21 @@ export async function enterRoom({status,sound,finish}){
           const angle=Math.atan2(dot(delta,right),dot(delta,forward));
           const distance=Math.hypot(delta[0],delta[2]);
           const guide=Math.abs(angle)>.59?(angle>0?'Turn right':'Turn left'):
-            distance<1.1?'Reach toward the lit button':game.count?'Dodge the lasers':'Walk to A';
+            distance<1.1?'Reach toward the lit button':game.count&&laserCount?'Dodge the lasers':'Walk to '+nameOf(targetId);
           const detail=!items.tips.length?'Show your hands or wake a controller.':guide+'  ·  '+distance.toFixed(1)+' m';
           const letter=nameOf(targetId);
           if(alarm.retry)tell('Alarm!  Return to '+letter,
             Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
           else if(!game.count){
             const found=course.rays.filter(ray=>Number.isFinite(ray.limit)).length;
-            const hint=found<10&&now-previewAt<5000?(depthMode==='Live depth'?'Look along dim beams':'Look above dim ends'):guide;
-            tell('Touch A to arm the lasers',depthMode+'  ·  '+found+'/10 ends fitted  ·  '+hint,'A');
+            const ends=course.rays.length;
+            const hint=found<ends&&now-previewAt<5000?(depthMode==='Live depth'?'Look along dim beams':'Look above dim ends'):guide;
+            const fitted=ends?found+'/'+ends+' ends fitted':'Buttons only';
+            tell('Touch A to start',depthMode+'  ·  '+fitted+'  ·  '+hint,'A');
           }
           else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
+        if(!game.count||game.done)items.hud.lasers=laserCount;
       }
       if(mounts.length&&heldFor>450)tell('Keep holding to reset',Math.max(.1,(1800-heldFor)/1000).toFixed(1)+' s  ·  Release to keep your buttons.');
       const lit=alarm.retry?1-game.next:game.next;

@@ -75,8 +75,9 @@ function instructions(){
     dialog('How to play',[
       '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Unbounded lets you use the whole room. Local floor means Quest may limit your range.',
       '2. Stand upright. Point at a wall and pinch or press the trigger to place A. Place B on another wall at least 1.5 m away.',
-      '3. Look along the dim beams. Pause briefly on the wall or ceiling to fit each socket. Check your route around furniture and stairs. Touch A to arm the lasers at any count.',
-      '4. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
+      '3. Flick either thumbstick up to add a laser or down to remove one. Start with five, choose up to ten or set zero for buttons only.',
+      '4. Look along the dim beams to fit the sockets. Check your route around furniture and stairs. Touch A to start.',
+      '5. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');
   }

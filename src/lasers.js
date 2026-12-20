@@ -4,6 +4,8 @@ import {meshHit} from './mesh.js';
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const flat=p=>[p[0],0,p[2]];
 const up=[0,1,0];
+export const maxLasers=10;
+export const defaultLasers=5;
 
 // Each half of a tripwire is a ray. Only a hit inside a reported polygon
 // counts, even for ceilings: a room can have several levels or a pitched roof.
@@ -128,7 +130,20 @@ function crowded(p,q,furniture){
   });
 }
 
-export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[]){
+// Select from fixed stations so a change of count leaves every other
+// tripwire in place, including its already measured sockets.
+export function setLaserCount(course,count,surfaces=[],meshes=[]){
+  const n=clamp(Math.round(count),0,maxLasers);
+  if(course.beams.length===n)return;
+  const active=course.stations.filter(station=>station.order<=n);
+  const rays=active.flatMap(station=>station.rays);
+  const added=rays.filter(ray=>!course.rays.includes(ray));
+  if(added.length)fitCourse({rays:added},surfaces,meshes);
+  course.beams=active.map(station=>station.beam);
+  course.rays=rays;
+}
+
+export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[],count=defaultLasers){
   const [a,b]=mounts;
   const h=clamp(eyeHeight,1.0,2.1);
   const surfaces=walls.concat(typeof room==='number'?{normal:up,center:[0,room,0]}:room);
@@ -144,11 +159,11 @@ export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[
   const across=[-forward[2],0,forward[0]];
   const mid=step(start,travel,.5);
   const spread=Math.max(.08,Math.min(length*.32,length*.50-.26));
-  const beams=[],rays=[];
+  const stations=[];
   const openRange=Math.hypot(4,d*.5);
   const anchor=(station,height)=>step(step(mid,forward,station*spread),up,height);
-  function wire(station,y,direction){
-    const origin=anchor(station,y),axis=unit(direction),beam={heat:0};
+  function wire(order,station,y,direction,offset=0){
+    const origin=step(anchor(station,y),across,offset),axis=unit(direction),beam={heat:0},rays=[];
     for(const key of ['from','to']){
       const dir=key==='from'?axis.map(v=>-v):axis;
       const tangent=planeHit(origin,dir,tangents)?.t??Infinity;
@@ -158,7 +173,7 @@ export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[
       const fallback=floor<tangent?{t:floor,normal:up}:{t:Math.min(tangent,openRange),normal:null};
       rays.push({origin,dir,beam,key,fallback});
     }
-    beams.push(beam);
+    stations.push({order,beam,rays});
   }
   // The two slanted gates favor opposite shoulders. In a compact room, or
   // against a side wall, keep the openings on the roomier side instead.
@@ -185,13 +200,22 @@ export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[
   }
   // Keep the center wire inside the standing headset's hit radius, even for tall players.
   const dip=clamp(h*.057,.065,.105);
-  wire(-1,h-.18,step(up,across,first*.09));
-  wire(-.73,h-.105,step(across,up,first*.83));
-  wire(0,h-dip,across);
-  wire(.73,h-.105,step(across,up,last*.83));
-  wire(1,h-.18,step(up,across,last*.09));
-  const course={beams,rays,mid,forward,across,spread,height:h};
-  fitCourse(course,surfaces,meshes);
+  // Start with a duck, then add the sidesteps and diagonals. Keep the
+  // original five stations in traversal order for the default course.
+  wire(2,-1,h-.18,step(up,across,first*.09));
+  wire(4,-.73,h-.105,step(across,up,first*.83));
+  wire(1,0,h-dip,across);
+  wire(5,.73,h-.105,step(across,up,last*.83));
+  wire(3,1,h-.18,step(up,across,last*.09));
+  // Tighten the existing openings on their closed sides. Even at the
+  // maximum count the player can use the same duck and sidestep route.
+  wire(6,-.39,h-.16,step(across,up,first*.56));
+  wire(7,.39,h-.16,step(across,up,last*.56));
+  wire(8,-.55,h-.18,step(up,across,first*.26),-.17*first);
+  wire(9,.55,h-.18,step(up,across,last*.26),-.17*last);
+  wire(10,.12,h-.205,step(across,up,last*.12));
+  const course={stations,beams:[],rays:[],mid,forward,across,spread,height:h};
+  setLaserCount(course,count,surfaces,meshes);
   return course;
 }
 

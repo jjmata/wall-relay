@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { point } from '../src/game.js';
-import { beamPath, lensDepth } from '../src/lasers.js';
+import { beamPath, lensDepth, maxLasers } from '../src/lasers.js';
 import { depthGLSL } from '../src/depth.js';
 
 // Exercise the geometry that goes into WebGL without requiring a headset.
 const source=readFileSync(new URL('../src/renderer.js',import.meta.url),'utf8');
-const {emitterPose,beamMesh,identity}=vm.runInNewContext(
+const {emitterPose,beamMesh,identity,paintHud}=vm.runInNewContext(
   source.replace(/^import .*;$/gm,'').replace('export function makeRenderer','function makeRenderer')+
-  '\n({emitterPose,beamMesh,identity})',{beamPath,lensDepth,depthGLSL});
+  '\n({emitterPose,beamMesh,identity,paintHud})',{beamPath,lensDepth,depthGLSL,maxLasers});
 const eye=new Float32Array(identity);
 eye.set([1,1.6,3],12);
 const beam={from:[0,0,0],fromNormal:[0,1,0],to:[8,6,0],toNormal:[-1,0,0]};
@@ -18,6 +18,24 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,a+' differs from '+b);
 function centre(mesh,left,right){
   return [0,1,2].map(i=>(mesh[left*7+i]+mesh[right*7+i])/2);
 }
+
+test('the preview thumbstick meter shows zero through ten lasers and gives way to six taps',()=>{
+  const words=[],fills=[];
+  const ctx={clearRect(){},beginPath(){},roundRect(){},stroke(){},
+    fillText(s){words.push(s)},fill(){fills.push(this.fillStyle)}};
+  for(const lasers of [0,1,5,10,undefined]){
+    words.length=fills.length=0;
+    paintHud(ctx,{title:'Wall Relay',detail:'',accent:'A',lasers,progress:1});
+    if(lasers===undefined){
+      assert.equal(fills.length,7);
+      assert.equal(words.length,2);
+    }else{
+      assert.equal(fills.length,11);
+      assert.equal(fills.filter(color=>color==='#ff6946').length,lasers);
+      assert.ok(words.at(-1).endsWith(lasers+' laser'+(lasers===1?'':'s')));
+    }
+  }
+});
 
 test('oblique laser runs lens to lens with both fittings flush against their surfaces',()=>{
   const mesh=beamMesh([beam],eye);
