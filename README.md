@@ -24,9 +24,17 @@ Check your route before arming. Furniture information can be incomplete or out o
 
 ## How the alarm works
 
-The two buttons define the route. Two near-vertical beams, two diagonals and one transverse beam cross it. The preview shows how many of the ten ends are fitted. Look toward the walls and ceiling to give Quest a chance to locate missing surfaces. You can start at any count.
+The two buttons define the route. Two near-vertical beams, two diagonals and one transverse beam cross it. Before touching A, follow the dim beams with your gaze and pause briefly on the walls and ceiling. The preview counts how many of the ten ends have sockets. You can start at any count.
 
-Each end uses the nearest intersection with a reported room polygon or scene mesh. Floor tracking supplies ground level. During preview the game also requests live hits for unresolved ends. When no surface is available the light fades without a floating mount. Touching A locks the layout for the round. The alarm uses the visible beams and ignores the dim outer tips.
+Each end uses the nearest intersection with a reported room polygon or scene mesh. Floor tracking supplies ground level. During preview the game also requests surface hits and checks for consistent depth readings along the unmounted beams. Three stable observations can fit a socket even when Quest has no room map. Light fades at unmeasured ends. Touching A locks the layout for the round.
+
+The preview shows which measurements are available for hiding virtual objects behind real ones.
+
+- **Live depth** checks each eye against current depth readings. A person or piece of furniture closer than the beam can hide it. A beam passing in front remains visible.
+- **Room only** uses mapped surfaces, which may miss people and moved furniture.
+- **No depth** means the game has no surface data to hide the lasers. Floor tracking and individual hit tests can still place sockets.
+
+Occlusion affects visibility. A beam hidden from your viewpoint can still trip the alarm. The dim outer tips of unfitted beams are excluded.
 
 The alarm checks movement since the previous frame against the finite beam segments. It tracks a small volume around the headset, controllers, palms and index fingertips. The torso, legs and untracked hands are outside this first collision model. Room data stays in memory for the session. Only the sound preference is saved locally.
 

@@ -1,6 +1,6 @@
 import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,unit,liveWall} from './game.js';
 import {makeRenderer} from './renderer.js';
-import {buildCourse,fitCourse,fitLiveEnd,LaserAlarm} from './lasers.js';
+import {buildCourse,fitCourse,fitLiveEnd,fitSight,LaserAlarm} from './lasers.js';
 
 const help='Look at a clear wall while aiming. If it stays invisible, check spatial data permissions in Quest Browser or update your room in Quest Space Setup.';
 const positionOf=pose=>pose && xyz(pose.transform.matrix);
@@ -83,11 +83,12 @@ export async function enterRoom({status,sound,finish}){
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
   const observed=new Map(),seenMeshes=new Map(),probesByEnd=new Map();
-  let nextCheck=0,previewAt=0;
+  let nextCheck=0,previewAt=0,sight=null;
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
   let pauseStart=null,inside=false,course=null,eyeHeight=0;
   let noTarget=0;
   function stopRays(){
+    sight=null;
     for(const {handle} of hitTests.values())cancelHitTest(handle);
     for(const {handle} of probesByEnd.values())cancelHitTest(handle);
     hitTests.clear();
@@ -112,7 +113,7 @@ export async function enterRoom({status,sound,finish}){
       }catch{probesByEnd.delete(ray)}
     }
   }
-  function refinePreview(frame,now){
+  function refinePreview(frame,now,viewer,depthMode){
     if(now>=nextCheck){
       nextCheck=now+300;
       const {changed}=readRoom(frame,space,observed);
@@ -132,9 +133,23 @@ export async function enterRoom({status,sound,finish}){
       cancelHitTest(handle);
       probesByEnd.delete(ray);
     }
+    if(depthMode==='Live depth'||!session.requestHitTestSource||course.rays.every(r=>Number.isFinite(r.limit)))return;
+    if(!sight){
+      const source=sight={};
+      session.requestReferenceSpace('viewer').then(targetRaySpace=>{
+        if(sight!==source)return;
+        source.targetRaySpace=targetRaySpace;
+        subscribe(source);
+      }).catch(()=>{});
+    }
+    const handle=hitTests.get(sight)?.handle;
+    if(handle)try{
+      const hit=frame.getHitTestResults(handle)[0];
+      if(hit)fitSight(course,hit.getPose(space)?.transform.matrix,viewer,now);
+    }catch{}
   }
-  // Only subscribe during placement. Use the actual controller/pinch ray,
-  // never a viewer ray for an object the player is pointing at.
+  // Buttons use only the actual controller/pinch ray. The viewer ray is
+  // reserved for filling in missing laser ends after both placements.
   function subscribe(source){
     if(!session.requestHitTestSource||hitTests.has(source))return;
     const entry={handle:null};
@@ -185,7 +200,8 @@ export async function enterRoom({status,sound,finish}){
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking','depth-sensing'],
+      depthSensing:{usagePreference:['gpu-optimized','cpu-optimized'],dataFormatPreference:['float32','luminance-alpha'],matchDepthView:true}
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -204,7 +220,7 @@ export async function enterRoom({status,sound,finish}){
     ]);
     if(!live)return;
     if(!unbounded)space=floorSpace;
-    renderer=makeRenderer(gl);
+    renderer=makeRenderer(gl,session);
     status('Place A and B on different walls.');
     (unbounded||floorSpace).addEventListener('reset',originChanged);
     session.addEventListener('selectstart',e=>{
@@ -269,6 +285,7 @@ export async function enterRoom({status,sound,finish}){
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
+      const depthMode=renderer.beginFrame(frame,space,pose.views,now,game.count?null:course);
 
       if(mounts.length<2){
         const {walls,furniture}=readRoom(frame,space,observed);
@@ -311,7 +328,7 @@ export async function enterRoom({status,sound,finish}){
         }
       }else{
         pending=[];
-        if(!game.count)refinePreview(frame,now);
+        if(!game.count)refinePreview(frame,now,viewer,depthMode);
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);
@@ -360,8 +377,8 @@ export async function enterRoom({status,sound,finish}){
             Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
           else if(!game.count){
             const found=course.rays.filter(ray=>Number.isFinite(ray.limit)).length;
-            const hint=found<10&&now-previewAt<4000?'Look at walls and ceiling':guide+'  ·  '+distance.toFixed(1)+' m';
-            tell('Touch A to arm the lasers',found+'/10 ends fitted  ·  '+hint,'A');
+            const hint=found<10&&now-previewAt<5000?(depthMode==='Live depth'?'Look along dim beams':'Look above dim ends'):guide;
+            tell('Touch A to arm the lasers',depthMode+'  ·  '+found+'/10 ends fitted  ·  '+hint,'A');
           }
           else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
@@ -378,8 +395,9 @@ export async function enterRoom({status,sound,finish}){
       for(const view of pose.views){
         const v=layer.getViewport(view);
         gl.viewport(v.x,v.y,v.width,v.height);
-        renderer.draw(view,items,now/1000);
+        renderer.draw(view,items,now/1000,v);
       }
+      renderer.endFrame();
     }catch(err){exit('Room tracking stopped. '+(err.message||help))}
   }
 }

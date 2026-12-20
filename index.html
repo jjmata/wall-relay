@@ -465,7 +465,7 @@ function meshHit(meshes,origin,dir,limit=Infinity){
 
 return {meshHit};
 })();
-const {buildCourse,fitCourse,fitLiveEnd,beamPath,lensDepth,LaserAlarm,distanceSquared} = (()=>{
+const {buildCourse,fitCourse,fitLiveEnd,fitPatch,fitSight,beamPath,lensDepth,LaserAlarm,distanceSquared} = (()=>{
 
 
 
@@ -519,8 +519,52 @@ function fitCourse(course,surfaces,meshes){
     if(meshes)ray.mesh=meshHit(meshes,origin,dir);
     let hit=planeHit(origin,dir,surfaces,ray.mesh?.t)||ray.mesh;
     if(ray.live&&(!hit||ray.live.t<hit.t))hit=ray.live;
+    // A confirmed depth patch fills a gap only. Prefer explicit room hits
+    // if the runtime supplies a more authoritative surface later on.
+    if(!hit&&!ray.fallback.normal)hit=ray.sampled;
     if(hit)contact(ray,hit.t,hit.normal);
     else contact(ray,ray.fallback.t,ray.fallback.normal);
+  }
+}
+
+// Three independent observations of the same patch before installing a socket.
+function fitPatch(ray,t,normal,now){
+  if(Number.isFinite(ray.limit)||!(t>.1&&t<32&&dot(normal,ray.dir)<-.18))return false;
+  const prev=ray.patch;
+  if(!prev||now-prev.time>600||Math.abs(t-prev.t)>.09||dot(normal,prev.normal)<.96){
+    ray.patch={t,normal,time:now,count:1};
+    return false;
+  }
+  if(now-prev.time<80)return false;
+  const weight=1/++prev.count;
+  prev.time=now;
+  prev.t+=(t-prev.t)*weight;
+  prev.normal=unit(step(prev.normal,sub(normal,prev.normal),weight));
+  if(prev.count<3)return false;
+  ray.sampled={t:prev.t,normal:prev.normal};
+  contact(ray,prev.t,prev.normal);
+  return true;
+}
+
+// Some runtimes only return a live hit along the viewer's forward ray.
+// Use a small nearby patch above head height, never the whole infinite plane.
+function fitSight(course,m,viewer,now){
+  if(!m||!(m[13]>1.95))return;
+  const center=xyz(m),delta=sub(center,xyz(viewer));
+  const look=[-viewer[8],-viewer[9],-viewer[10]];
+  if(!(dot(look,delta)>.998*norm(delta)))return;
+  let normal=unit([m[4],m[5],m[6]]);
+  if(dot(look,normal)>0)normal=normal.map(v=>-v);
+  if(Math.abs(normal[1])>.18&&normal[1]>-.45)return;
+  if(dot(look,normal)>-.25)return;
+  for(const ray of course.rays){
+    if(Number.isFinite(ray.limit))continue;
+    const d=dot(ray.dir,normal);
+    if(d>-.18)continue;
+    const t=dot(sub(center,ray.origin),normal)/d;
+    const hit=step(ray.origin,ray.dir,t);
+    if(normal[1]<-.45&&hit[1]<2.05)continue;
+    if(norm(sub(hit,center))<.95)fitPatch(ray,t,normal,now);
   }
 }
 
@@ -660,9 +704,554 @@ class LaserAlarm {
   }
 }
 
-return {buildCourse,fitCourse,fitLiveEnd,beamPath,lensDepth,LaserAlarm,distanceSquared};
+return {buildCourse,fitCourse,fitLiveEnd,fitPatch,fitSight,beamPath,lensDepth,LaserAlarm,distanceSquared};
+})();
+const {makeDepth,depthGLSL} = (()=>{
+// Both the game shader and the preview's surface probes use this conversion.
+// Inputs are bottom-left eye UVs. Quest's native GPU array contains projected
+// depths. Standard linear buffers use top-left WebXR depth coordinates.
+const depthGLSL = `
+uniform highp sampler2D depth2D;
+uniform highp sampler2DArray depthArray;
+uniform int depthLayer, depthMode;
+uniform float depthScale, depthNear;
+uniform mat4 depthTransform;
+uniform vec2 depthStep;
+
+float realDepth(vec2 uv){
+  if(depthNear <= 0.) uv = (depthTransform * vec4(uv.x,1.-uv.y,0.,1.)).xy;
+  if(any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) return 0.;
+  vec4 sampleValue = depthLayer < 0 ? textureLod(depth2D,uv,0.)
+    : textureLod(depthArray,vec3(uv,float(depthLayer)),0.);
+  float raw = sampleValue.r;
+  if(depthMode == 2) raw = dot(sampleValue.ra,vec2(255.,65280.));
+  if(depthMode == 3) raw = dot(sampleValue.rg,vec2(255.,65280.));
+  if(!(raw > 0.)) return 0.;
+  if(depthNear > 0.) return raw < 1. ? depthScale * depthNear / (1.-raw) : 0.;
+  return raw * depthScale;
+}`;
+
+const identity=new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+
+function makeDepth(gl,session){
+  const locations=new Map(),eyes=new Map(),cpuTextures=[];
+  let gpu,packed,binding,available=false;
+  try{
+    // Optional WebXR attributes can throw if permission was not granted.
+    const usage=session.depthUsage,format=session.depthDataFormat;
+    gpu=usage==='gpu-optimized';
+    packed=format==='luminance-alpha';
+    if(gpu)binding=new XRWebGLBinding(session,gl);
+    available=(gpu||usage==='cpu-optimized')&&(!format||format==='float32'||packed);
+  }catch{}
+
+  // Complete, distinct sampler bindings are required even on frames without
+  // depth. Never change parameters on the browser-owned textures.
+  const flat=gl.createTexture(),array=gl.createTexture(),sampler=gl.createSampler();
+  for(const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.samplerParameteri(sampler,key,gl.NEAREST);
+  for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.samplerParameteri(sampler,key,gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D,flat);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,1,1);
+  gl.bindTexture(gl.TEXTURE_2D,null);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY,array);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.R8,1,1,1);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+
+  function upload(info,i){
+    const {width,height,data}=info;
+    const pixels=packed?new Uint8Array(data):new Float32Array(data);
+    if(pixels.length!==width*height*(packed?2:1))return;
+    const texture=cpuTextures[i]??=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    try{
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+      gl.texImage2D(gl.TEXTURE_2D,0,packed?gl.RG8:gl.R32F,width,height,0,
+        packed?gl.RG:gl.RED,packed?gl.UNSIGNED_BYTE:gl.FLOAT,pixels);
+    }finally{
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
+      gl.bindTexture(gl.TEXTURE_2D,null);
+    }
+    return texture;
+  }
+  function begin(frame,views){
+    eyes.clear();
+    if(!available||!views.length)return false;
+    try{
+      let shared;
+      for(const [i,view] of views.entries()){
+        const info=shared||(gpu?binding.getDepthInformation(view):frame.getDepthInformation(view));
+        if(!info||!(info.width>0&&info.height>0&&info.rawValueToMeters>0))break;
+        const native=gpu&&!packed&&info.depthNear>0;
+        const layered=gpu&&(info.textureType==='texture-array'||(!info.textureType&&native));
+        // Quest exposes a single native array for both eyes. Other runtimes
+        // may have distinct per-eye images and coordinate transforms.
+        if(native&&layered)shared=info;
+        const texture=gpu?info.texture:upload(info,i);
+        if(!texture)break;
+        eyes.set(view,{texture,layer:layered?(shared?i:(info.imageIndex??i)):-1,
+          mode:packed?(gpu?2:3):1,near:native?info.depthNear:0,scale:info.rawValueToMeters,
+          transform:native?identity:info.normDepthBufferFromNormView?.matrix||identity,
+          width:info.width,height:info.height});
+      }
+    }catch{eyes.clear()}
+    // Avoid binocular rivalry if just one of two views loses tracking.
+    if(eyes.size!==views.length)eyes.clear();
+    return eyes.size>0;
+  }
+  function bind(program,view){
+    let u=locations.get(program);
+    if(!u){
+      u={};
+      for(const n of ['depth2D','depthArray','depthLayer','depthMode','depthScale','depthNear','depthTransform','depthStep'])
+        u[n]=gl.getUniformLocation(program,n);
+      locations.set(program,u);
+      gl.uniform1i(u.depth2D,1);
+      gl.uniform1i(u.depthArray,2);
+    }
+    const d=eyes.get(view);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindSampler(1,sampler);
+    gl.bindTexture(gl.TEXTURE_2D,d?.layer===-1?d.texture:flat);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindSampler(2,sampler);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,d?.layer>=0?d.texture:array);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u.depthMode,d?.mode||0);
+    if(!d)return;
+    gl.uniform1i(u.depthLayer,d.layer);
+    gl.uniform1f(u.depthNear,d.near);
+    gl.uniform1f(u.depthScale,d.scale);
+    gl.uniformMatrix4fv(u.depthTransform,false,d.transform);
+    gl.uniform2f(u.depthStep,1/d.width,1/d.height);
+  }
+  function end(){
+    eyes.clear();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    gl.bindSampler(1,null);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY,null);
+    gl.bindSampler(2,null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  function dispose(){
+    end();
+    for(const t of [flat,array,...cpuTextures])gl.deleteTexture(t);
+    gl.deleteSampler(sampler);
+    locations.clear();
+  }
+  return {begin,bind,end,dispose};
+}
+
+return {makeDepth,depthGLSL};
+})();
+const {makeOccluders} = (()=>{
+// Static fallback for sessions without current per-eye depth. Never invent
+// volumes from furniture labels. A measured tabletop only covers its polygon.
+const vertex=`#version 300 es
+layout(location=0) in vec3 p;
+uniform mat4 vp, model;
+void main(){ gl_Position=vp*model*vec4(p,1.); }`;
+const fragment=`#version 300 es
+precision highp float;
+uniform float depthScale;
+out vec4 color;
+void main(){
+  // For eye distance d the depth is A - depthScale/d. Add 4 cm of
+  // clearance behind each surface without shifting its silhouette.
+  float invD=gl_FragCoord.w;
+  gl_FragDepth=min(1.,gl_FragCoord.z+depthScale*.04*invD*invD/(1.+.04*invD));
+  color=vec4(0.);
+}`;
+
+const physicalPlanes=new Set(['','unknown','wall','wall_face','floor','ceiling','table','desk',
+  'couch','sofa','chair','seat','bench','bed','storage','shelf','shelves','cabinet','counter','furniture']);
+
+function planeVertices(polygon){
+  if(!polygon||polygon.length<3)return;
+  const v=new Float32Array(polygon.length*3);
+  // XRPlane polygons lie in local XZ. Only use a fan for convex polygons,
+  // so any unsupported concave outline cannot hide objects in an opening.
+  let winding=0;
+  for(let i=0;i<polygon.length;i++){
+    const a=polygon[i],b=polygon[(i+1)%polygon.length],c=polygon[(i+2)%polygon.length];
+    const cross=(b.x-a.x)*(c.z-b.z)-(b.z-a.z)*(c.x-b.x);
+    if(!Number.isFinite(cross)||cross*winding<0)return;
+    if(cross)winding=Math.sign(cross);
+    v[i*3]=a.x;
+    v[i*3+2]=a.z;
+  }
+  if(winding)return v;
+}
+
+function makeOccluders(gl){
+  const cache=new Map(),visible=[];
+  let program,vpLoc,modelLoc,scaleLoc,disabled=false,next=-Infinity,generation=0;
+
+  function init(){
+    program=gl.createProgram();
+    for(const [kind,code] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
+      const shader=gl.createShader(kind);
+      try{
+        gl.shaderSource(shader,code);
+        gl.compileShader(shader);
+        gl.attachShader(program,shader);
+      }finally{gl.deleteShader(shader)}
+    }
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('Room depth shader unavailable');
+    vpLoc=gl.getUniformLocation(program,'vp');
+    modelLoc=gl.getUniformLocation(program,'model');
+    scaleLoc=gl.getUniformLocation(program,'depthScale');
+  }
+
+  function release(entry){
+    if(entry.vao)gl.deleteVertexArray(entry.vao);
+    if(entry.positions)gl.deleteBuffer(entry.positions);
+    if(entry.elements)gl.deleteBuffer(entry.elements);
+  }
+
+  function upload(entry,obj,mesh){
+    const vertices=mesh?obj.vertices:planeVertices(obj.polygon);
+    const indices=mesh?obj.indices:null;
+    entry.count=0;
+    if(!vertices||vertices.length<9||vertices.length%3)return;
+    if(mesh&&(!indices?.length||indices.length%3))return;
+    if(!program)init();
+    entry.vao??=gl.createVertexArray();
+    entry.positions??=gl.createBuffer();
+    if(mesh)entry.elements??=gl.createBuffer();
+    if(!entry.vao||!entry.positions||(mesh&&!entry.elements))throw Error('No room depth buffers');
+    try{
+      gl.bindVertexArray(entry.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,entry.positions);
+      gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+      if(mesh){
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,entry.elements);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+      }
+      entry.count=mesh?indices.length:vertices.length/3;
+      entry.time=obj.lastChangedTime;
+    }finally{
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER,null);
+    }
+  }
+
+  function collect(objects,mesh,frame,space){
+    let globalMesh=false;
+    if(!objects)return false;
+    for(const obj of objects){
+      const label=(obj.semanticLabel||'').toLowerCase().replaceAll('-','_');
+      if(mesh?/invisible|virtual|divider|opening|door_frame|window_frame/.test(label):!physicalPlanes.has(label))continue;
+      let matrix;
+      try{matrix=frame.getPose(mesh?obj.meshSpace:obj.planeSpace,space)?.transform.matrix}catch{continue}
+      if(!matrix)continue;
+      let entry=cache.get(obj);
+      if(!entry){entry={};cache.set(obj,entry)}
+      entry.generation=generation;
+      if(!entry.count||entry.time!==obj.lastChangedTime)upload(entry,obj,mesh);
+      if(!entry.count)continue;
+      entry.model=matrix;
+      visible.push(entry);
+      if(mesh&&(label==='global_mesh'||label==='global'))globalMesh=true;
+    }
+    return globalMesh;
+  }
+
+  function update(frame,space,now){
+    if(disabled)return false;
+    if(now<next)return !!visible.length;
+    next=now+125;
+    generation++;
+    visible.length=0;
+    let meshes,planes;
+    try{meshes=frame.detectedMeshes}catch{}
+    try{planes=frame.detectedPlanes}catch{}
+    try{
+      // A whole-room mesh captures gaps that a wall plane could fill in.
+      if(!collect(meshes,true,frame,space))collect(planes,false,frame,space);
+      for(const [obj,entry] of cache)if(entry.generation!==generation){
+        release(entry);
+        cache.delete(obj);
+      }
+      return !!visible.length;
+    }catch{dispose();return false}
+  }
+
+  // Called before the main renderer with depth writes on, culling and depth
+  // testing off, and no program or VAO bound. Keep passthrough alpha intact.
+  function draw(vp){
+    if(!visible.length)return false;
+    try{
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(false,false,false,false);
+      gl.useProgram(program);
+      gl.uniformMatrix4fv(vpLoc,false,vp);
+      // For a perspective projection times a rigid view, row 4.xyz is a
+      // unit vector. Remove the view translation from row 3 to recover -B/2.
+      const a=vp[2]*vp[3]+vp[6]*vp[7]+vp[10]*vp[11];
+      gl.uniform1f(scaleLoc,Math.max(0,(a*vp[15]-vp[14])*.5));
+      for(const entry of visible){
+        gl.uniformMatrix4fv(modelLoc,false,entry.model);
+        gl.bindVertexArray(entry.vao);
+        if(entry.elements)gl.drawElements(gl.TRIANGLES,entry.count,gl.UNSIGNED_INT,0);
+        else gl.drawArrays(gl.TRIANGLE_FAN,0,entry.count);
+      }
+      return true;
+    }catch{dispose();return false}
+    finally{
+      gl.bindVertexArray(null);
+      gl.useProgram(null);
+      gl.colorMask(true,true,true,true);
+      gl.disable(gl.DEPTH_TEST);
+    }
+  }
+
+  function dispose(){
+    disabled=true;
+    visible.length=0;
+    for(const entry of cache.values())release(entry);
+    cache.clear();
+    if(program)gl.deleteProgram(program);
+    program=null;
+  }
+  return {update,draw,dispose};
+}
+
+return {makeOccluders};
+})();
+const {makeReadback} = (()=>{
+// A tiny offscreen target for the preview's laser probes. Submit before
+// binding the XR layer and setting the eye viewports. Never wait for the GPU.
+function makeReadback(gl,width,height){
+  let target,texture,buffer,fence,tag,closed=false;
+  const size=width*height*4;
+
+  function init(){
+    target=gl.createFramebuffer();
+    texture=gl.createTexture();
+    buffer=gl.createBuffer();
+    if(!target||!texture||!buffer)throw Error('No probe buffers');
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,width,height);
+    gl.bindTexture(gl.TEXTURE_2D,null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
+      throw Error('Incomplete probe target');
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER,buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER,size,gl.STREAM_READ);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  }
+
+  function submit(draw,value){
+    if(closed||fence)return false;
+    const dither=gl.isEnabled(gl.DITHER);
+    try{
+      if(!target)init();
+      else gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+      gl.viewport(0,0,width,height);
+      if(dither)gl.disable(gl.DITHER);
+      draw();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,buffer);
+      gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,0);
+      fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if(!fence)throw Error('No probe fence');
+      gl.flush();
+      tag=value;
+      return true;
+    }catch{dispose();return false}
+    finally{
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.bindTexture(gl.TEXTURE_2D,null);
+      gl.bindVertexArray(null);
+      gl.useProgram(null);
+      if(dither)gl.enable(gl.DITHER);
+    }
+  }
+
+  function poll(){
+    if(!fence)return null;
+    try{
+      const state=gl.clientWaitSync(fence,0,0);
+      if(state===gl.TIMEOUT_EXPIRED)return null;
+      if(state!==gl.ALREADY_SIGNALED&&state!==gl.CONDITION_SATISFIED)
+        throw Error('Probe read failed');
+      gl.deleteSync(fence);
+      fence=null;
+      const pixels=new Uint8Array(size);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,buffer);
+      try{gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,pixels)}
+      finally{gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)}
+      const result={pixels,tag};
+      tag=null;
+      return result;
+    }catch{dispose();return null}
+  }
+
+  function dispose(){
+    if(closed)return;
+    closed=true;
+    if(fence)gl.deleteSync(fence);
+    if(buffer)gl.deleteBuffer(buffer);
+    if(target)gl.deleteFramebuffer(target);
+    if(texture)gl.deleteTexture(texture);
+    fence=tag=null;
+  }
+  return {submit,poll,dispose};
+}
+
+return {makeReadback};
+})();
+const {makeFitter} = (()=>{
+
+
+
+
+
+// One row per possible socket. Sample more densely near the play area,
+// continuing beyond the visible fade to reach high roofs. Return only
+// contact corrections and normals, never an image of the room.
+const samples=192;
+const vertex=`#version 300 es
+void main(){
+  gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+}`;
+const fragment=`#version 300 es
+precision highp float;
+precision highp int;
+${depthGLSL}
+uniform vec3 origin[10], direction[10];
+uniform mat4 projection, view, camera;
+out vec4 result;
+
+vec2 project(vec3 eye){
+  vec4 clip=projection*vec4(eye,1.);
+  return clip.xy/clip.w*.5+.5;
+}
+vec3 unproject(vec2 uv,float z){
+  vec2 xy=(2.*uv-1.+projection[2].xy)/vec2(projection[0].x,projection[1].y);
+  return vec3(xy,-1.)*z;
+}
+bool inside(vec2 uv){return all(lessThan(abs(uv-.5),vec2(.48)));}
+
+void main(){
+  result=vec4(0.);
+  int row=int(gl_FragCoord.y);
+  vec3 ray=direction[row];
+  if(dot(ray,ray)<.9) return;
+  float x=floor(gl_FragCoord.x);
+  float t=.12+x*(.035+x*.00065);
+  vec3 p=origin[row]+t*ray;
+  vec3 eye=(view*vec4(p,1.)).xyz;
+  if(eye.z>-.25) return;
+  vec2 uv=project(eye);
+  if(!inside(uv)) return;
+  float z=realDepth(uv);
+  if(!(z>.25 && abs(z+eye.z)<.3)) return;
+
+  // Estimate a tangent from a small patch. Discontinuities along silhouettes
+  // must not be mistaken for a wall crossing the laser.
+  vec2 delta=max(2.*depthStep,.045*vec2(projection[0].x,projection[1].y)/z);
+  vec2 dx=vec2(delta.x,0.),dy=vec2(0.,delta.y);
+  if(!inside(uv-delta)||!inside(uv+delta)) return;
+  vec4 zs=vec4(realDepth(uv-dx),realDepth(uv+dx),realDepth(uv-dy),realDepth(uv+dy));
+  if(any(greaterThan(abs(zs-z),vec4(.23)))) return;
+  vec3 u=unproject(uv+dx,zs.y)-unproject(uv-dx,zs.x);
+  vec3 v=unproject(uv+dy,zs.w)-unproject(uv-dy,zs.z);
+  vec3 n=normalize(mat3(camera)*cross(u,v));
+  float facing=dot(n,ray);
+  if(!(facing<-.18)) return;
+  vec3 surface=(camera*vec4(unproject(uv,z),1.)).xyz;
+  float shift=dot(n,surface-p)/facing;
+  if(!(abs(shift)<.245)) return;
+  vec3 hit=p+shift*ray;
+  if(abs(n.y)<.18){
+    // A desk edge, chair or seated player is not a wall. Require the
+    // same upright surface above the suspected contact as well.
+    vec3 above=(view*vec4(hit+vec3(0.,.72,0.),1.)).xyz;
+    vec2 top=project(above);
+    if(above.z>-.2||!inside(top)||!(abs(realDepth(top)+above.z)<.14)) return;
+  }else if(n.y>-.45||hit.y<2.05) return;
+  result=vec4(.5+.5*n,.5+2.*shift);
+}`;
+
+// Require agreement between adjacent samples along the beam as well as
+// across frames. A foreground object just passing in front of it won't fit.
+function applyProbes(course,pixels,time){
+  course.rays.forEach((ray,row)=>{
+    if(Number.isFinite(ray.limit))return;
+    let prev;
+    for(let x=0;x<samples;x++){
+      const i=4*(samples*row+x);
+      if(!pixels[i+3]){prev=null;continue}
+      const normal=unit([0,1,2].map(k=>pixels[i+k]/127.5-1));
+      const t=.12+x*(.035+x*.00065)+(pixels[i+3]/255-.5)*.5;
+      if(prev&&Math.abs(prev.t-t)<.065&&dot(normal,prev.normal)>.96){
+        fitPatch(ray,(prev.t+t)/2,unit(step(prev.normal,normal,1)),time);
+        return;
+      }
+      prev={t,normal};
+    }
+  });
+}
+
+function makeFitter(gl,depth,program){
+  const pending=makeReadback(gl,samples,10),u={};
+  const origins=new Float32Array(30),directions=new Float32Array(30);
+  let shader,next=0,disabled=false;
+  function update(eye,now,course){
+    if(disabled)return;
+    try{
+      const ready=pending.poll();
+      if(!course||!eye)return;
+      if(ready&&ready.tag.course===course&&now-ready.tag.time<400)
+        applyProbes(course,ready.pixels,ready.tag.time);
+      if(now<next||course.rays.every(r=>Number.isFinite(r.limit)))return;
+      next=now+150;
+      if(!shader){
+        shader=program(gl,vertex,fragment);
+        for(const key of ['origin','direction','projection','view','camera'])
+          u[key]=gl.getUniformLocation(shader,key);
+      }
+      directions.fill(0);
+      course.rays.forEach(({origin,dir,limit},i)=>{
+        if(Number.isFinite(limit))return;
+        origins.set(origin,3*i);
+        directions.set(dir,3*i);
+      });
+      pending.submit(()=>{
+        gl.useProgram(shader);
+        depth.bind(shader,eye);
+        gl.uniformMatrix4fv(u.projection,false,eye.projectionMatrix);
+        gl.uniformMatrix4fv(u.view,false,eye.transform.inverse.matrix);
+        gl.uniformMatrix4fv(u.camera,false,eye.transform.matrix);
+        gl.uniform3fv(u.origin,origins);
+        gl.uniform3fv(u.direction,directions);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      },{course,time:now});
+    }catch{dispose()} // Optional. Room polygons and hit tests still work.
+  }
+  function dispose(){
+    disabled=true;
+    pending.dispose();
+    if(shader)gl.deleteProgram(shader);
+    shader=null;
+  }
+  return {update,dispose};
+}
+
+return {makeFitter};
 })();
 const {makeRenderer} = (()=>{
+
+
+
 
 // All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
 // Keep the camera layer transparent; the session owner manages clear and viewport.
@@ -695,9 +1284,11 @@ uniform int kind, state;
 uniform vec3 tint;
 uniform float timeSec, press;
 uniform sampler2D ink;
+uniform vec4 eyeViewport;
+${depthGLSL}
 out vec4 outColor;
 
-void main(){
+void paint(){
   if(kind == 0){ // World-space scan grid with anti-aliased 25 cm subdivisions.
     vec2 grid = aux.xy * 4.;
     vec2 edge = abs(fract(grid - .5) - .5) / max(fwidth(grid), vec2(.001));
@@ -739,7 +1330,7 @@ void main(){
     if(part >= 2){
       colour = mix(vec3(1.,.12,.03),vec3(1.,.88,.18),press);
       if(part == 3) colour = mix(colour,vec3(1.),.7);
-      if(state == 0) colour *= .5;
+      if(state == 0) colour *= .85;
     }
     outColor = vec4(colour,1.);
     return;
@@ -790,15 +1381,38 @@ void main(){
   if(state == 3) c = mix(c,accent,.27);
   c = mix(c,paper,press * .67);
   outColor = vec4(c, state == 0 ? .66 : 1.);
+}
+
+float covered(vec2 uv, float z){
+  float realZ = realDepth(uv);
+  if(!(realZ > .05 && realZ < 100.)) return -1.;
+  // Leave a narrow tolerance for hardware seated flush to a measured wall.
+  float bias = .035 + .008 * realZ;
+  return smoothstep(bias,bias+.045,z-realZ);
+}
+void main(){
+  paint();
+  if(depthMode == 0 || kind == 2) return;
+  vec2 uv = (gl_FragCoord.xy-eyeViewport.xy)/eyeViewport.zw;
+  float z = 1./gl_FragCoord.w;
+  vec2 dx = vec2(.8*depthStep.x,0.), dy = vec2(0.,.8*depthStep.y);
+  float centre = covered(uv,z);
+  vec4 taps = vec4(covered(uv+dx,z),covered(uv-dx,z),covered(uv+dy,z),covered(uv-dy,z));
+  float neighbours = dot(max(taps,vec4(0.)),vec4(.25));
+  // Close isolated holes in the sensor image, soften the silhouette by one texel.
+  if(centre < 0.) centre = neighbours >= .75 ? 1. : 0.;
+  float visibility = 1.-smoothstep(.12,.88,mix(centre,neighbours,.55));
+  if(visibility < .01) discard;
+  outColor.a *= visibility;
 }`;
 
 const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
 const palette = {A:[1,.329,.176], B:[.149,.722,.988]};
 const modes = {ghost:0,active:1,idle:2,success:3};
 
-function program(gl) {
+function program(gl,vs=vertex,fs=fragment) {
   const result = gl.createProgram();
-  for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+  for (const [type,source] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
@@ -830,10 +1444,10 @@ function buttonMesh() {
 
 function emitterMesh() {
   return revolvedMesh([
-    [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
-    [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
-    [.013,.026,0], [.009,lensDepth,2], [0,lensDepth,3]
-  ],24);
+    [.052,0], [.060,.005,0], [.060,.012,0], [.060,.016,2], [.054,.020,1],
+    [.049,.020,0], [.038,.021,2], [.034,.021,0], [.026,.026,1],
+    [.018,.026,0], [.013,lensDepth,2], [0,lensDepth,3]
+  ],32);
 }
 
 function revolvedMesh(profile,sides) {
@@ -999,9 +1613,12 @@ function pointerMesh(walls,rays,tips) {
   return data;
 }
 
-function makeRenderer(gl) {
+function makeRenderer(gl,session) {
   const shader=program(gl), uniforms={}, meshes=[], textures=[];
-  for(const name of ['vp','model','press','kind','timeSec','tint','state','ink'])
+  const depth=makeDepth(gl,session),room=makeOccluders(gl);
+  const fitter=makeFitter(gl,depth,program);
+  let mapped=false;
+  for(const name of ['vp','model','press','kind','timeSec','tint','state','ink','eyeViewport'])
     uniforms[name]=gl.getUniformLocation(shader,name);
 
   function mesh(verts){
@@ -1065,8 +1682,17 @@ function makeRenderer(gl) {
     gl.drawArrays(gl.TRIANGLES,0,m.count);
   }
 
-  function draw(view,items,time) {
+  function beginFrame(frame,space,views,now,preview){
+    const live=depth.begin(frame,views);
+    mapped=!live&&room.update(frame,space,now);
+    fitter.update(live?views[0]:null,now,preview);
+    return live?'Live depth':mapped?'Room only':'No depth';
+  }
+
+  function draw(view,items,time,viewport) {
     const {walls=[],pads=[],rays=[],tips=[],beams=[],armed=false,hud}=items;
+    multiply(vp,view.projectionMatrix,view.transform.inverse.matrix);
+    if(mapped)room.draw(vp);
     gl.activeTexture(gl.TEXTURE0);
     // Both eyes share guide vertices and the same HUD texture.
     if(time!==lastTime || items!==previous){
@@ -1084,9 +1710,11 @@ function makeRenderer(gl) {
       }
     }
     gl.useProgram(shader);
+    depth.bind(shader,view);
+    gl.uniform4f(uniforms.eyeViewport,viewport.x,viewport.y,viewport.width,viewport.height);
     gl.uniform1i(uniforms.ink,0);
     gl.uniform1f(uniforms.timeSec,time%3600);
-    gl.uniformMatrix4fv(uniforms.vp,false,multiply(vp,view.projectionMatrix,view.transform.inverse.matrix));
+    gl.uniformMatrix4fv(uniforms.vp,false,vp);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.DEPTH_TEST);
@@ -1142,6 +1770,9 @@ function makeRenderer(gl) {
   }
 
   function dispose() {
+    fitter.dispose();
+    room.dispose();
+    depth.dispose();
     for(const m of meshes){
       gl.deleteVertexArray(m.vao);
       gl.deleteBuffer(m.buffer);
@@ -1150,7 +1781,7 @@ function makeRenderer(gl) {
     gl.deleteProgram(shader);
     previous=null;
   }
-  return {draw,dispose};
+  return {beginFrame,draw,endFrame:depth.end,dispose};
 }
 
 return {makeRenderer};
@@ -1241,11 +1872,12 @@ async function enterRoom({status,sound,finish}){
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
   const observed=new Map(),seenMeshes=new Map(),probesByEnd=new Map();
-  let nextCheck=0,previewAt=0;
+  let nextCheck=0,previewAt=0,sight=null;
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
   let pauseStart=null,inside=false,course=null,eyeHeight=0;
   let noTarget=0;
   function stopRays(){
+    sight=null;
     for(const {handle} of hitTests.values())cancelHitTest(handle);
     for(const {handle} of probesByEnd.values())cancelHitTest(handle);
     hitTests.clear();
@@ -1270,7 +1902,7 @@ async function enterRoom({status,sound,finish}){
       }catch{probesByEnd.delete(ray)}
     }
   }
-  function refinePreview(frame,now){
+  function refinePreview(frame,now,viewer,depthMode){
     if(now>=nextCheck){
       nextCheck=now+300;
       const {changed}=readRoom(frame,space,observed);
@@ -1290,9 +1922,23 @@ async function enterRoom({status,sound,finish}){
       cancelHitTest(handle);
       probesByEnd.delete(ray);
     }
+    if(depthMode==='Live depth'||!session.requestHitTestSource||course.rays.every(r=>Number.isFinite(r.limit)))return;
+    if(!sight){
+      const source=sight={};
+      session.requestReferenceSpace('viewer').then(targetRaySpace=>{
+        if(sight!==source)return;
+        source.targetRaySpace=targetRaySpace;
+        subscribe(source);
+      }).catch(()=>{});
+    }
+    const handle=hitTests.get(sight)?.handle;
+    if(handle)try{
+      const hit=frame.getHitTestResults(handle)[0];
+      if(hit)fitSight(course,hit.getPose(space)?.transform.matrix,viewer,now);
+    }catch{}
   }
-  // Only subscribe during placement. Use the actual controller/pinch ray,
-  // never a viewer ray for an object the player is pointing at.
+  // Buttons use only the actual controller/pinch ray. The viewer ray is
+  // reserved for filling in missing laser ends after both placements.
   function subscribe(source){
     if(!session.requestHitTestSource||hitTests.has(source))return;
     const entry={handle:null};
@@ -1343,7 +1989,8 @@ async function enterRoom({status,sound,finish}){
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking','depth-sensing'],
+      depthSensing:{usagePreference:['gpu-optimized','cpu-optimized'],dataFormatPreference:['float32','luminance-alpha'],matchDepthView:true}
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -1362,7 +2009,7 @@ async function enterRoom({status,sound,finish}){
     ]);
     if(!live)return;
     if(!unbounded)space=floorSpace;
-    renderer=makeRenderer(gl);
+    renderer=makeRenderer(gl,session);
     status('Place A and B on different walls.');
     (unbounded||floorSpace).addEventListener('reset',originChanged);
     session.addEventListener('selectstart',e=>{
@@ -1427,6 +2074,7 @@ async function enterRoom({status,sound,finish}){
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
+      const depthMode=renderer.beginFrame(frame,space,pose.views,now,game.count?null:course);
 
       if(mounts.length<2){
         const {walls,furniture}=readRoom(frame,space,observed);
@@ -1469,7 +2117,7 @@ async function enterRoom({status,sound,finish}){
         }
       }else{
         pending=[];
-        if(!game.count)refinePreview(frame,now);
+        if(!game.count)refinePreview(frame,now,viewer,depthMode);
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);
@@ -1518,8 +2166,8 @@ async function enterRoom({status,sound,finish}){
             Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
           else if(!game.count){
             const found=course.rays.filter(ray=>Number.isFinite(ray.limit)).length;
-            const hint=found<10&&now-previewAt<4000?'Look at walls and ceiling':guide+'  ·  '+distance.toFixed(1)+' m';
-            tell('Touch A to arm the lasers',found+'/10 ends fitted  ·  '+hint,'A');
+            const hint=found<10&&now-previewAt<5000?(depthMode==='Live depth'?'Look along dim beams':'Look above dim ends'):guide;
+            tell('Touch A to arm the lasers',depthMode+'  ·  '+found+'/10 ends fitted  ·  '+hint,'A');
           }
           else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
@@ -1536,8 +2184,9 @@ async function enterRoom({status,sound,finish}){
       for(const view of pose.views){
         const v=layer.getViewport(view);
         gl.viewport(v.x,v.y,v.width,v.height);
-        renderer.draw(view,items,now/1000);
+        renderer.draw(view,items,now/1000,v);
       }
+      renderer.endFrame();
     }catch(err){exit('Room tracking stopped. '+(err.message||help))}
   }
 }
@@ -1622,7 +2271,7 @@ function instructions(){
     dialog('How to play',[
       '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Unbounded lets you use the whole room. Local floor means Quest may limit your range.',
       '2. Stand upright. Point at a wall and pinch or press the trigger to place A. Place B on another wall at least 1.5 m away.',
-      '3. Look toward the walls and ceiling to fit the laser ends. Check your route around furniture and stairs. Touch A to lock the layout and arm the lasers.',
+      '3. Look along the dim beams. Pause briefly on the wall or ceiling to fit each socket. Check your route around furniture and stairs. Touch A to arm the lasers at any count.',
       '4. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');

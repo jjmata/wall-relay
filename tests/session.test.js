@@ -35,7 +35,7 @@ function wall(side){
   };
 }
 
-async function headset({mapped=true,live=false,probes=false,unbounded=false,floorDelay=0,hand=false,deny=false}={}){
+async function headset({mapped=true,live=false,probes=false,unbounded=false,floorDelay=0,hand=false,deny=false,depth='Live depth'}={}){
   let time=0, callback, head=transform(0,1.6,0);
   const result={asks:0,subscriptions:[],probes:[],cancels:0,spaces:[],finishes:[],disposed:0,sounds:[],eyes:[],offsets:[]};
   // The native unbounded origin is at eye level. Poses below are in metres
@@ -61,6 +61,7 @@ async function headset({mapped=true,live=false,probes=false,unbounded=false,floo
       result.spaces.push(kind);
       if(kind==='unbounded'&&unbounded)return raw;
       if(kind==='local-floor')return floor;
+      if(kind==='viewer')return 'viewer';
       throw new Error('Reference space unavailable');
     },
     requestAnimationFrame(fn){callback=fn},
@@ -92,15 +93,25 @@ async function headset({mapped=true,live=false,probes=false,unbounded=false,floo
       assert.equal(mode,'immersive-ar');
       assert.deepEqual([...options.requiredFeatures],['local-floor']);
       assert.ok(!options.optionalFeatures.includes('bounded-floor'));
-      for(const feature of ['plane-detection','mesh-detection','unbounded','hit-test','hand-tracking'])
+      for(const feature of ['plane-detection','mesh-detection','unbounded','hit-test','hand-tracking','depth-sensing'])
         assert.ok(options.optionalFeatures.includes(feature));
+      assert.deepEqual([...options.depthSensing.usagePreference],['gpu-optimized','cpu-optimized']);
+      assert.equal(options.depthSensing.dataFormatPreference[0],'float32');
+      assert.equal(options.depthSensing.matchDepthView,true);
       return session;
     }}},
     document:{createElement:()=>({...emitter(),getContext:()=>gl})},
     XRRay:probes?class{constructor(origin,direction){this.origin=origin;this.direction=direction}}:undefined,
     XRWebGLLayer:class{getViewport(){return {x:0,y:0,width:900,height:900}}},
-    makeRenderer:()=>({
-      draw(view,items){result.items=items;result.eyes.push(view.eye)},
+    makeRenderer:(context,xr)=>({
+      beginFrame(frame,space,views,now,preview){
+        assert.equal(xr,session);
+        assert.equal(views.length,2);
+        result.preview=preview;
+        return depth;
+      },
+      draw(view,items,time,v){assert.equal(v.width,900);result.items=items;result.eyes.push(view.eye)},
+      endFrame(){result.frames=(result.frames||0)+1},
       dispose(){result.disposed++}
     })
   };
@@ -170,6 +181,20 @@ test('unbounded tracking aligns live ray hits to the floor without a room map',a
   assert.equal(result.cancels,1);
 });
 
+test('without depth the preview can look for surfaces, then cancels the viewer hit test at A',async()=>{
+  const {tick,press,move,result,look}=await headset({mapped:false,live:true,depth:'No depth'});
+  tick();await Promise.resolve();
+  press();tick(600);press(true);
+  assert.match(tick().hud.detail,/No depth/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(result.subscriptions.at(-1),'viewer');
+  assert.equal(result.cancels,1);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick(600).armed,true);
+  assert.equal(result.cancels,2);
+  assert.equal(result.asks,0);
+});
+
 test('late planes and visibility changes recover without opening a scan prompt',async()=>{
   const {tick,result,populate,session}=await headset({mapped:false});
   assert.deepEqual(result.spaces.sort(),['local-floor','unbounded']);
@@ -219,6 +244,8 @@ test('a late ceiling above the preview tips fits the lasers until A arms them',a
   tick();press();tick(600);press(true);
   const preview=tick();
   assert.equal(preview.beams[0].toNormal,null);
+  assert.equal(result.preview.beams,preview.beams);
+  assert.match(preview.hud.detail,/Live depth/);
   assert.ok(preview.beams[0].to[1]<7.5);
   const roof=ceiling(7.5);
   frame.detectedPlanes.add(roof);
@@ -235,6 +262,8 @@ test('a late ceiling above the preview tips fits the lasers until A arms them',a
   const frozen=structuredClone(fitted.beams);
   frame.detectedPlanes.add(ceiling(2.5));
   assert.deepEqual(structuredClone(tick(600).beams),frozen);
+  assert.equal(result.preview,null);
+  assert.equal(result.eyes.length,result.frames*2);
   assert.deepEqual(result.finishes,[]);
 });
 

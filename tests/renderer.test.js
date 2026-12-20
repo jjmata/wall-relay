@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { point } from '../src/game.js';
 import { beamPath, lensDepth } from '../src/lasers.js';
+import { depthGLSL } from '../src/depth.js';
 
 // Exercise the geometry that goes into WebGL without requiring a headset.
 const source=readFileSync(new URL('../src/renderer.js',import.meta.url),'utf8');
 const {emitterPose,beamMesh,identity}=vm.runInNewContext(
   source.replace(/^import .*;$/gm,'').replace('export function makeRenderer','function makeRenderer')+
-  '\n({emitterPose,beamMesh,identity})',{beamPath,lensDepth});
+  '\n({emitterPose,beamMesh,identity})',{beamPath,lensDepth,depthGLSL});
 const eye=new Float32Array(identity);
 eye.set([1,1.6,3],12);
 const beam={from:[0,0,0],fromNormal:[0,1,0],to:[8,6,0],toNormal:[-1,0,0]};

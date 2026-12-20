@@ -1,4 +1,7 @@
 import {beamPath,lensDepth} from './lasers.js';
+import {makeDepth,depthGLSL} from './depth.js';
+import {makeOccluders} from './occluders.js';
+import {makeFitter} from './fitter.js';
 // All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
 // Keep the camera layer transparent; the session owner manages clear and viewport.
 const vertex = `#version 300 es
@@ -30,9 +33,11 @@ uniform int kind, state;
 uniform vec3 tint;
 uniform float timeSec, press;
 uniform sampler2D ink;
+uniform vec4 eyeViewport;
+${depthGLSL}
 out vec4 outColor;
 
-void main(){
+void paint(){
   if(kind == 0){ // World-space scan grid with anti-aliased 25 cm subdivisions.
     vec2 grid = aux.xy * 4.;
     vec2 edge = abs(fract(grid - .5) - .5) / max(fwidth(grid), vec2(.001));
@@ -74,7 +79,7 @@ void main(){
     if(part >= 2){
       colour = mix(vec3(1.,.12,.03),vec3(1.,.88,.18),press);
       if(part == 3) colour = mix(colour,vec3(1.),.7);
-      if(state == 0) colour *= .5;
+      if(state == 0) colour *= .85;
     }
     outColor = vec4(colour,1.);
     return;
@@ -125,15 +130,38 @@ void main(){
   if(state == 3) c = mix(c,accent,.27);
   c = mix(c,paper,press * .67);
   outColor = vec4(c, state == 0 ? .66 : 1.);
+}
+
+float covered(vec2 uv, float z){
+  float realZ = realDepth(uv);
+  if(!(realZ > .05 && realZ < 100.)) return -1.;
+  // Leave a narrow tolerance for hardware seated flush to a measured wall.
+  float bias = .035 + .008 * realZ;
+  return smoothstep(bias,bias+.045,z-realZ);
+}
+void main(){
+  paint();
+  if(depthMode == 0 || kind == 2) return;
+  vec2 uv = (gl_FragCoord.xy-eyeViewport.xy)/eyeViewport.zw;
+  float z = 1./gl_FragCoord.w;
+  vec2 dx = vec2(.8*depthStep.x,0.), dy = vec2(0.,.8*depthStep.y);
+  float centre = covered(uv,z);
+  vec4 taps = vec4(covered(uv+dx,z),covered(uv-dx,z),covered(uv+dy,z),covered(uv-dy,z));
+  float neighbours = dot(max(taps,vec4(0.)),vec4(.25));
+  // Close isolated holes in the sensor image, soften the silhouette by one texel.
+  if(centre < 0.) centre = neighbours >= .75 ? 1. : 0.;
+  float visibility = 1.-smoothstep(.12,.88,mix(centre,neighbours,.55));
+  if(visibility < .01) discard;
+  outColor.a *= visibility;
 }`;
 
 const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
 const palette = {A:[1,.329,.176], B:[.149,.722,.988]};
 const modes = {ghost:0,active:1,idle:2,success:3};
 
-function program(gl) {
+function program(gl,vs=vertex,fs=fragment) {
   const result = gl.createProgram();
-  for (const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+  for (const [type,source] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
@@ -165,10 +193,10 @@ function buttonMesh() {
 
 function emitterMesh() {
   return revolvedMesh([
-    [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
-    [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
-    [.013,.026,0], [.009,lensDepth,2], [0,lensDepth,3]
-  ],24);
+    [.052,0], [.060,.005,0], [.060,.012,0], [.060,.016,2], [.054,.020,1],
+    [.049,.020,0], [.038,.021,2], [.034,.021,0], [.026,.026,1],
+    [.018,.026,0], [.013,lensDepth,2], [0,lensDepth,3]
+  ],32);
 }
 
 function revolvedMesh(profile,sides) {
@@ -334,9 +362,12 @@ function pointerMesh(walls,rays,tips) {
   return data;
 }
 
-export function makeRenderer(gl) {
+export function makeRenderer(gl,session) {
   const shader=program(gl), uniforms={}, meshes=[], textures=[];
-  for(const name of ['vp','model','press','kind','timeSec','tint','state','ink'])
+  const depth=makeDepth(gl,session),room=makeOccluders(gl);
+  const fitter=makeFitter(gl,depth,program);
+  let mapped=false;
+  for(const name of ['vp','model','press','kind','timeSec','tint','state','ink','eyeViewport'])
     uniforms[name]=gl.getUniformLocation(shader,name);
 
   function mesh(verts){
@@ -400,8 +431,17 @@ export function makeRenderer(gl) {
     gl.drawArrays(gl.TRIANGLES,0,m.count);
   }
 
-  function draw(view,items,time) {
+  function beginFrame(frame,space,views,now,preview){
+    const live=depth.begin(frame,views);
+    mapped=!live&&room.update(frame,space,now);
+    fitter.update(live?views[0]:null,now,preview);
+    return live?'Live depth':mapped?'Room only':'No depth';
+  }
+
+  function draw(view,items,time,viewport) {
     const {walls=[],pads=[],rays=[],tips=[],beams=[],armed=false,hud}=items;
+    multiply(vp,view.projectionMatrix,view.transform.inverse.matrix);
+    if(mapped)room.draw(vp);
     gl.activeTexture(gl.TEXTURE0);
     // Both eyes share guide vertices and the same HUD texture.
     if(time!==lastTime || items!==previous){
@@ -419,9 +459,11 @@ export function makeRenderer(gl) {
       }
     }
     gl.useProgram(shader);
+    depth.bind(shader,view);
+    gl.uniform4f(uniforms.eyeViewport,viewport.x,viewport.y,viewport.width,viewport.height);
     gl.uniform1i(uniforms.ink,0);
     gl.uniform1f(uniforms.timeSec,time%3600);
-    gl.uniformMatrix4fv(uniforms.vp,false,multiply(vp,view.projectionMatrix,view.transform.inverse.matrix));
+    gl.uniformMatrix4fv(uniforms.vp,false,vp);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.DEPTH_TEST);
@@ -477,6 +519,9 @@ export function makeRenderer(gl) {
   }
 
   function dispose() {
+    fitter.dispose();
+    room.dispose();
+    depth.dispose();
     for(const m of meshes){
       gl.deleteVertexArray(m.vao);
       gl.deleteBuffer(m.buffer);
@@ -485,5 +530,5 @@ export function makeRenderer(gl) {
     gl.deleteProgram(shader);
     previous=null;
   }
-  return {draw,dispose};
+  return {beginFrame,draw,endFrame:depth.end,dispose};
 }

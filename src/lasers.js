@@ -51,8 +51,52 @@ export function fitCourse(course,surfaces,meshes){
     if(meshes)ray.mesh=meshHit(meshes,origin,dir);
     let hit=planeHit(origin,dir,surfaces,ray.mesh?.t)||ray.mesh;
     if(ray.live&&(!hit||ray.live.t<hit.t))hit=ray.live;
+    // A confirmed depth patch fills a gap only. Prefer explicit room hits
+    // if the runtime supplies a more authoritative surface later on.
+    if(!hit&&!ray.fallback.normal)hit=ray.sampled;
     if(hit)contact(ray,hit.t,hit.normal);
     else contact(ray,ray.fallback.t,ray.fallback.normal);
+  }
+}
+
+// Three independent observations of the same patch before installing a socket.
+export function fitPatch(ray,t,normal,now){
+  if(Number.isFinite(ray.limit)||!(t>.1&&t<32&&dot(normal,ray.dir)<-.18))return false;
+  const prev=ray.patch;
+  if(!prev||now-prev.time>600||Math.abs(t-prev.t)>.09||dot(normal,prev.normal)<.96){
+    ray.patch={t,normal,time:now,count:1};
+    return false;
+  }
+  if(now-prev.time<80)return false;
+  const weight=1/++prev.count;
+  prev.time=now;
+  prev.t+=(t-prev.t)*weight;
+  prev.normal=unit(step(prev.normal,sub(normal,prev.normal),weight));
+  if(prev.count<3)return false;
+  ray.sampled={t:prev.t,normal:prev.normal};
+  contact(ray,prev.t,prev.normal);
+  return true;
+}
+
+// Some runtimes only return a live hit along the viewer's forward ray.
+// Use a small nearby patch above head height, never the whole infinite plane.
+export function fitSight(course,m,viewer,now){
+  if(!m||!(m[13]>1.95))return;
+  const center=xyz(m),delta=sub(center,xyz(viewer));
+  const look=[-viewer[8],-viewer[9],-viewer[10]];
+  if(!(dot(look,delta)>.998*norm(delta)))return;
+  let normal=unit([m[4],m[5],m[6]]);
+  if(dot(look,normal)>0)normal=normal.map(v=>-v);
+  if(Math.abs(normal[1])>.18&&normal[1]>-.45)return;
+  if(dot(look,normal)>-.25)return;
+  for(const ray of course.rays){
+    if(Number.isFinite(ray.limit))continue;
+    const d=dot(ray.dir,normal);
+    if(d>-.18)continue;
+    const t=dot(sub(center,ray.origin),normal)/d;
+    const hit=step(ray.origin,ray.dir,t);
+    if(normal[1]<-.45&&hit[1]<2.05)continue;
+    if(norm(sub(hit,center))<.95)fitPatch(ray,t,normal,now);
   }
 }
 
