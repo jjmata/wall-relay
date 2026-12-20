@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fff8e8">
 <title>Wall Relay · Mixed Reality Arcade</title>
-<meta name="description" content="Scan your room, place two buttons on different walls, and play a six-tap relay in Quest Browser or practice on screen.">
+<meta name="description" content="Place two wall buttons in mixed reality and dodge five laser tripwires. Play on Quest or practice on screen.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131f37'/%3E%3Cpath d='M30 6L11 35H29L20 60L53 25H36L48 6Z' fill='%23ffdb39'/%3E%3C/svg%3E">
 <style>:root{--ink:#131f37;--paper:#fff8e8;--red:#ff562e;--blue:#28b9ff;--yellow:#ffdc39;color:var(--ink);font:16px Arial,Helvetica,sans-serif;background:var(--paper)}
 *{box-sizing:border-box}
@@ -85,6 +85,10 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
 }
 @media(max-width:375px){#about span{display:none}#about{width:39px;padding:0}button{font-size:.96rem;padding:.45em .72em}.platform{font-size:.78rem}p{font-size:.98rem}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+#play:not([hidden])~#stage,#play:not([hidden])~#stage #room,#play:not([hidden])~#stage .hit{touch-action:none}
+#cursor{pointer-events:none;position:absolute;transform:translate(-50%,-50%);width:15px;height:15px;border-radius:50%;background:var(--yellow);border:2px solid var(--ink);z-index:2;box-shadow:0 0 0 2px #fff9}
+#tripwires use[href="#tripwireLines"]{transition:opacity .2s}
+.off #tripwires use[href="#tripwireLines"]{opacity:.15}
 </style>
 </head>
 <body>
@@ -93,7 +97,6 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
  <symbol id="audible" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q6 7 0 14"/></symbol>
  <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6"/></symbol>
  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 3q-1 .4-1 1.7M12 17h.01"/></symbol>
- <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M2 12h20"/></symbol>
  <symbol id="game" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 5l1 6q0 4-3.5 2l-3.3-3H8.8l-3.3 3Q2 21 2 17l1-6q1-5 5-5ZM6 11h4m-2-2v4m7-1h.1m2.7-2.5h.1"/></symbol>
  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 9a8.5 8.5 0 1 1 0 6M4 3v6h6"/></symbol>
@@ -131,9 +134,9 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
 </g>
 </svg>
 </h1>
-  <p>Place two buttons on different walls. Tap back and forth six times to finish the relay.</p>
+  <p>Place two buttons on different walls. Dodge five lasers as you alternate six taps.</p>
   <div class="actions">
-   <button class="primary" id="scanRoom"><svg class="icon"><use href="#scan"/></svg>Scan room</button>
+   <button class="primary" id="enterRoom"><svg class="icon"><use href="#headset"/></svg>Enter room</button>
    <button id="practice"><svg class="icon"><use href="#game"/></svg>Practice</button>
   </div>
   <div class="platform"><svg class="icon"><use href="#headset"/></svg>Meta Quest 3 &amp; 3S<span class="dot">·</span>Hands or controllers</div>
@@ -150,12 +153,33 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
   </div>
  </section>
  <div id="stage">
-  <svg id="room" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 680" aria-label="Two arcade buttons on separate walls" fill="none" stroke="#131f37" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+  <svg id="room" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 680" aria-label="Five laser tripwires crisscross the room in front of the A and B wall buttons" fill="none" stroke="#131f37" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
 <defs>
  <pattern id="speck" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(30)"><circle cx="2.5" cy="2.5" r="1.25" fill="#1b3054" stroke="none"/></pattern>
  <pattern id="stripes" width="22" height="14" patternUnits="userSpaceOnUse" patternTransform="skewX(-27)"><rect width="10" height="14" fill="#131f37" stroke="none"/></pattern>
  <g id="screw" stroke-width="2.6"><circle r="6.2" fill="#f3f6ec"/><path d="M-2 2L2 -2"/></g>
  <g id="flare"><path d="M0 -24Q2 -3 18 0Q2 3 0 24Q-2 3 -18 0Q-2 -3 0 -24Z" fill="#ffda40" stroke-width="3.5"/></g>
+ <g id="wallEmitter" stroke-width="3.5">
+   <rect x="-19" y="-22" width="29" height="42" rx="9" fill="#58739b"/>
+   <rect x="-13" y="-19" width="28" height="41" rx="9" fill="#fffbe8"/>
+   <circle r="10.5" cx="2" cy="1" fill="#ff2046"/>
+ </g>
+ <g id="laserLens" stroke-width="3.5">
+   <path d="M-19 3v8a19 9 0 0 0 38 0V3" fill="#5d79a8"/>
+   <ellipse cy="3" rx="19" ry="9" fill="#fffbe8"/>
+   <ellipse rx="11" ry="6" fill="#ff2046"/>
+ </g>
+ <g id="floorEmitter">
+   <ellipse cx="1" cy="15" rx="28" ry="11" fill="#131f37" stroke="none" opacity=".2"/>
+   <use href="#laserLens"/>
+ </g>
+ <g id="tripwireLines">
+   <line x1="349" y1="144" x2="349" y2="368"/>
+   <line x1="428" y1="186" x2="428" y2="368"/>
+   <line x1="130" y1="349" x2="493" y2="512"/>
+   <line x1="647" y1="344" x2="289" y2="512"/>
+   <line x1="145" y1="405" x2="639" y2="412"/>
+ </g>
  <g id="wallbits">
    <path d="M0 0H305V267H0Z" stroke-width="4.3"/>
    <path d="M6 5H300M5 6V259" stroke="#fff" opacity=".64" stroke-width="5"/>
@@ -213,7 +237,6 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
   <path d="M25 25H305L305 78H78V305H25Z" fill="#415f8e" opacity=".25" stroke="none"/>
   <circle cx="165" cy="165" r="100" stroke-width="5" stroke="#fffeee"/>
   <circle cx="165" cy="165" r="87" stroke-dasharray="8 11" stroke-width="3" stroke="#627fa3"/>
-  <circle cx="165" cy="165" r="38" fill="#edf4fc" stroke-width="3.5"/>
   <path d="M25 290V305H78M305 78V25H290M249 305H305V249" stroke-width="5"/>
   <path d="M137 318H221M318 137V221" stroke-width="10"/>
   <path d="M137 318H221M318 137V221" stroke="#f9cd36" stroke-width="5" stroke-dasharray="9 8"/>
@@ -234,9 +257,23 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
 <path d="M380 319V53l10 -6 10 6v266l-10 6Z" fill="#7693bd" stroke-width="3.3"/>
 <path d="M390 52V322" stroke-width="3.4"/>
 <path d="M357 40L390 25L423 40L390 56Z" fill="#ffdc4c"/>
-<g id="path">
-  <path d="M239 298Q212 414 390 445Q568 414 541 298" stroke="#fff" stroke-width="12" opacity=".85"/>
-  <path class="route" d="M239 298Q212 414 390 445Q568 414 541 298" stroke-width="6.5" stroke-dasharray="8 16"/>
+<g id="tripwires">
+  <use href="#wallEmitter" transform="matrix(1 -.4 0 1 128 349)"/>
+  <use href="#wallEmitter" transform="matrix(1 -.4 0 1 143 405)"/>
+  <use href="#wallEmitter" transform="matrix(-1 -.4 0 1 649 344)"/>
+  <use href="#wallEmitter" transform="matrix(-1 -.4 0 1 641 412)"/>
+  <use href="#laserLens" transform="translate(349 144) scale(1 -1)"/>
+  <use href="#laserLens" transform="translate(428 186) scale(1 -1)"/>
+  <use href="#floorEmitter" x="349" y="368"/>
+  <use href="#floorEmitter" x="428" y="368"/>
+  <use href="#floorEmitter" x="493" y="512"/>
+  <use href="#floorEmitter" x="289" y="512"/>
+  <use href="#tripwireLines" stroke="#ff184b" stroke-width="26" opacity=".14"/>
+  <use href="#tripwireLines" stroke="#ff1546" stroke-width="15" opacity=".32"/>
+  <use href="#tripwireLines" stroke="#fb123c" stroke-width="8.5"/>
+  <use href="#tripwireLines" stroke="#fff8e4" stroke-width="3"/>
+</g>
+<g transform="translate(163 275) scale(.58)">
   <g class="bolt"><path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#141f37" stroke-width="6" transform="translate(1 5)"/>
   <path d="M386 374L345 437H379L363 495L440 409H401L424 374Z" fill="#ffdc39" stroke-width="5"/>
   <path d="M379 402L391 383H402" stroke="#fff5b4" stroke-width="6"/></g>
@@ -253,6 +290,7 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
 </g>
 </svg>
 
+  <span id="cursor" hidden></span>
   <button class="hit" id="hitA" aria-label="Tap A" hidden></button>
   <button class="hit" id="hitB" aria-label="Tap B" hidden></button>
  </div>
@@ -264,7 +302,7 @@ dialog .actions button{font-size:1rem;flex:auto;padding:.6em .9em;min-height:52p
  <div id="message"></div>
  <div class="actions"><button class="primary" id="confirm"></button><button id="secondary" hidden></button></div>
 </dialog>
-<script type="module">const {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount} = (()=>{
+<script type="module">const {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount,liveWall} = (()=>{
 // Shared rules for both the XR session and the onscreen practice room.
 const goal = 6;
 const nameOf = i => i===0?'A':'B';
@@ -306,8 +344,12 @@ function wallFor(plane,m){
   return {plane,m,normal:unit([m[4],m[5],m[6]]),points};
 }
 function sameWall(a,b){
-  return a.plane===b.plane || (Math.abs(dot(a.normal,b.normal))>.987 &&
-    Math.abs(dot(sub(a.center,b.center),a.normal))<.22);
+  if(a.plane && a.plane===b.plane)return true;
+  const delta=sub(a.center,b.center);
+  // Live depth normals can wobble a few degrees on a textured wall.
+  const live=!a.plane||!b.plane;
+  return Math.abs(dot(a.normal,b.normal))>(live ? .94 : .987) &&
+    Math.min(Math.abs(dot(delta,a.normal)),Math.abs(dot(delta,b.normal)))<(live ? .32 : .22);
 }
 // Point in an arbitrary wall polygon with a rim margin, in XRPlane local XZ.
 function contains(polygon,x,z,margin=0){
@@ -322,6 +364,25 @@ function contains(polygon,x,z,margin=0){
   }
   return inside;
 }
+function checkPlacement(hit,first){
+  const {center,plane,local,t}=hit;
+  if(first&&sameWall(first,hit))hit.problem='Choose a different wall';
+  else if(center[1]<.72 || center[1]>1.72)hit.problem='Aim between waist and shoulder height';
+  else if(plane&&!contains(plane.polygon,local[0],local[2],.23))hit.problem='Aim farther from the edge';
+  else if(first&&Math.hypot(first.center[0]-center[0],first.center[2]-center[2])<1.5)hit.problem='Place the buttons at least 1.5 m apart';
+  else if(t<.55)hit.problem='Step back from the wall';
+  return hit;
+}
+// A live hit yields a point and local +Y surface normal, without a room mesh.
+// Keep the point in the active floor space. A reference-space reset clears it.
+function liveWall(m,origin,dir,first=null){
+  if(!m||Math.abs(m[5])>.21)return;
+  const center=xyz(m),delta=sub(center,origin),t=norm(delta);
+  const normal=unit([m[4],0,m[6]]);
+  if(!Number.isFinite(t)||t>8||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
+  const sign=dot(normal,dir)>0?-1:1;
+  return checkPlacement({center,normal:normal.map(v=>v*sign),t,problem:''},first);
+}
 function aim(walls,origin,dir,first=null){
   let hit;
   for(const wall of walls){
@@ -334,13 +395,8 @@ function aim(walls,origin,dir,first=null){
     if(!contains(plane.polygon,local[0],local[2]))continue;
     const sign=d>0?-1:1;
     hit={t,plane,local,center,sign,normal:normal.map(v=>v*sign),problem:''};
-    if(first&&sameWall(first,hit))hit.problem='Choose a different wall';
-    else if(center[1]<.72 || center[1]>1.72)hit.problem='Aim between waist and shoulder height';
-    else if(!contains(plane.polygon,local[0],local[2],.23))hit.problem='Aim farther from the edge';
-    else if(first&&Math.hypot(first.center[0]-center[0],first.center[2]-center[2])<1.5)hit.problem='Place the buttons at least 1.5 m apart';
-    else if(t<.55)hit.problem='Step back from the wall';
   }
-  return hit;
+  return hit&&checkPlacement(hit,first);
 }
 // The rendered face floats out from the wall. Contacts register before the face
 // so nobody has to strike a real surface with their hand or controller.
@@ -357,7 +413,124 @@ function wallCount(walls){
   return distinct.length;
 }
 
-return {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount};
+return {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount,liveWall};
+})();
+const {buildCourse,LaserAlarm,distanceSquared} = (()=>{
+
+
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const flat=p=>[p[0],0,p[2]];
+const up=[0,1,0];
+
+// Clip each independent tripwire in both directions. Prefer finite XR polygons,
+// using a local tangent for a wall known only through a live surface hit.
+function edge(origin,dir,surfaces,ceiling){
+  let reach=2.3;
+  if(dir[1]>.0001)reach=Math.min(reach,(ceiling-origin[1])/dir[1]);
+  if(dir[1]<-.0001)reach=Math.min(reach,-origin[1]/dir[1]);
+  for(const w of surfaces){
+    const d=dot(dir,w.normal);
+    if(Math.abs(d)<1e-5)continue;
+    const t=dot(sub(w.center,origin),w.normal)/d;
+    if(t<=.005 || t>=reach)continue;
+    if(w.m){
+      const p=inversePoint(w.m,step(origin,dir,t));
+      if(!contains(w.plane.polygon,p[0],p[2]))continue;
+    }
+    reach=t;
+  }
+  return step(origin,dir,Math.max(0,reach-.018));
+}
+
+function buildCourse(mounts,walls,eyeHeight,ceiling=2.6){
+  const [a,b]=mounts;
+  const h=clamp(eyeHeight,1.0,2.1);
+  ceiling=Math.max(ceiling,h+.13);
+  const surfaces=walls.map(w=>({...w,center:xyz(w.m)}));
+  for(const mount of mounts)if(!mount.plane)surfaces.push(mount);
+  // Move the traversal line into the room even for perpendicular walls.
+  const d=norm(flat(sub(b.center,a.center)));
+  const inset=Math.min(.60,d*.24);
+  const start=step(flat(a.center),unit(flat(a.normal)),inset);
+  const end=step(flat(b.center),unit(flat(b.normal)),inset);
+  const travel=sub(end,start),length=norm(travel),forward=unit(travel);
+  const across=[-forward[2],0,forward[0]];
+  const mid=step(start,travel,.5);
+  const spread=Math.max(.08,Math.min(length*.32,length*.50-.26));
+  const beams=[];
+  const anchor=(station,height)=>step(step(mid,forward,station*spread),up,height);
+  const span=(p,dir)=>[edge(p,dir.map(v=>-v),surfaces,ceiling),edge(p,dir,surfaces,ceiling)];
+  function wire(station,y,direction){
+    const [from,to]=span(anchor(station,y),unit(direction));
+    beams.push({from,to,heat:0});
+  }
+  // The two slanted gates favor opposite shoulders. In a compact room, or
+  // against a side wall, keep the openings on the roomier side instead.
+  function roomAt(station){
+    const p=anchor(station,h-.18);
+    return span(p,across).map(q=>norm(sub(p,q)));
+  }
+  const left=roomAt(-1),right=roomAt(1),middle=roomAt(0);
+  const best=clear=>clear[1]>=clear[0]?1:-1;
+  const common=best([0,1].map(i=>Math.min(left[i],right[i],middle[i])));
+  let first=common,last=common;
+  if(spread>.50){
+    if(Math.min(left[1],right[0])>=.66){first=1;last=-1}
+    else if(Math.min(left[0],right[1])>=.66){first=-1;last=1}
+    else{first=best(left);last=best(right)}
+  }
+  // Keep the center wire inside the standing headset's hit radius, even for tall players.
+  const dip=clamp(h*.057,.065,.105);
+  wire(-1,h-.18,step(up,across,first*.09));
+  wire(-.73,h-.105,step(across,up,first*.83));
+  wire(0,h-dip,across);
+  wire(.73,h-.105,step(across,up,last*.83));
+  wire(1,h-.18,step(up,across,last*.09));
+  return {beams,mid,forward,across,spread,height:h};
+}
+
+// Closest points on two finite segments, including parallel and zero-length
+// probes. Sweeping each tracked point prevents a fast hand from skipping a beam.
+function distanceSquared(a,b,c,d){
+  const u=sub(b,a),v=sub(d,c),w=sub(a,c);
+  const uu=dot(u,u),vv=dot(v,v),uv=dot(u,v),uw=dot(u,w),vw=dot(v,w);
+  const det=uu*vv-uv*uv;
+  let s=det>1e-12?clamp((uv*vw-vv*uw)/det,0,1):0;
+  let t=vv>1e-12?(uv*s+vw)/vv:0;
+  if(t<0 || vv<=1e-12){t=0;s=uu?clamp(-uw/uu,0,1):0}
+  else if(t>1){t=1;s=uu?clamp((uv-uw)/uu,0,1):0}
+  const delta=step(step(w,u,s),v,-t);
+  return dot(delta,delta);
+}
+
+class LaserAlarm {
+  constructor(){this.clear()}
+  clear(){
+    this.strikes=0;this.retry=false;this.lastHit=-1;this.at=-Infinity;
+    this.previous=new Map();this.time=-Infinity;
+  }
+  forget(){this.previous.clear();this.time=-Infinity}
+  // A retry starts from the last accepted button. It never credits a new tap.
+  rearm(){this.retry=false;this.forget()}
+  check(beams,probes,now){
+    if(this.retry)return false;
+    const current=new Map();
+    for(const {id,p,radius} of probes){
+      const prev=now-this.time<180?this.previous.get(id):null;
+      const start=prev && norm(sub(prev,p))<.85?prev:p;
+      current.set(id,p);
+      for(let i=0;i<beams.length;i++){
+        const {from,to}=beams[i];
+        if(distanceSquared(start,p,from,to)>(radius+.007)**2)continue;
+        this.strikes++;this.retry=true;this.lastHit=i;this.at=now;
+        this.forget();return true;
+      }
+    }
+    this.previous=current;this.time=now;return false;
+  }
+}
+
+return {buildCourse,LaserAlarm,distanceSquared};
 })();
 const {makeRenderer} = (()=>{
 // All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
@@ -405,6 +578,35 @@ void main(){
   }
   if(kind == 3){
     outColor = vec4(aux, .9);
+    return;
+  }
+  if(kind == 4){
+    // Coordinates are metres across the beam and metres along its axis.
+    // Use derivatives of signed distance to antialias even at the centre.
+    float r = abs(aux.x), aa = clamp(.55 * fwidth(aux.x), .00045, .008);
+    float heat = aux.z;
+    float flow = .5 + .5 * cos(aux.y * 8. - timeSec * 5.);
+    float core = 1. - smoothstep(.005 - aa, .005 + aa, r);
+    float rim = 1. - smoothstep(.010 - aa, .011 + aa, r);
+    float halo = exp(-r * 65.) * (1. - smoothstep(.043, .062, r));
+    vec3 fire = mix(vec3(1.,.048,.012), vec3(1.,.64,.045), heat);
+    vec3 light = mix(vec3(1.,.82,.65), vec3(1.,1.,.97), max(heat,flow * flow));
+    vec3 colour = mix(fire,light,core);
+    float alpha = max(rim, halo * (.88 + .1 * flow + .8 * heat));
+    outColor = vec4(colour, min(alpha,1.) * (state == 1 ? 1. : .4));
+    return;
+  }
+  if(kind == 5){
+    // End fittings: matte housing, brushed rim, luminous ring and lens.
+    vec3 n = normalize(aux);
+    float light = max(0.,dot(n,normalize(vec3(-.4,.8,.6))));
+    vec3 colour = (part == 1 ? vec3(.54,.65,.77) : vec3(.09,.13,.21)) * (.61 + .85 * light);
+    if(part >= 2){
+      colour = mix(vec3(1.,.12,.03),vec3(1.,.88,.18),press);
+      if(part == 3) colour = mix(colour,vec3(1.),.7);
+      if(state == 0) colour *= .5;
+    }
+    outColor = vec4(colour,1.);
     return;
   }
   // 0 placement, 1 active, 2 standby, 3 completed
@@ -482,26 +684,73 @@ function multiply(out,a,b) {
 
 // The rings, bevels, lip and spring-loaded key share one revolved mesh.
 function buttonMesh() {
-  const result = [];
-  const profile = [
+  return revolvedMesh([
     // Radius, height, material of the segment ending at this point.
     [.196,0], [.203,.008,0], [.203,.018,0], [.199,.024,1], [.193,.028,1],
     [.186,.028,2], [.178,.028,3], [.175,.028,1], [.161,.028,4],
     [.161,.015,4], [.144,.015,4], [.157,.018,5], [.157,.051,5],
     [.156,.057,5], [.151,.063,5], [.143,.067,5], [.135,.068,5], [0,.068,6]
-  ];
+  ],80);
+}
+
+function emitterMesh() {
+  return revolvedMesh([
+    [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
+    [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
+    [.013,.026,0], [.009,.028,2], [0,.028,3]
+  ],24);
+}
+
+function revolvedMesh(profile,sides) {
+  const result = [];
   for(let j=1;j<profile.length;j++){
     const [r,z,mat] = profile[j], [r0,z0] = profile[j-1];
     function corner(i,r1,z1){
-      const a=i*Math.PI/40, x=Math.cos(a), y=Math.sin(a);
+      const a=i*2*Math.PI/sides, x=Math.cos(a), y=Math.sin(a);
       result.push(r1*x,r1*y,z1, (z-z0)*x,(z-z0)*y,r0-r1,mat);
     }
-    for(let i=0;i<80;i++){
+    for(let i=0;i<sides;i++){
       corner(i,r0,z0); corner(i+1,r0,z0); corner(i,r,z);
       if(r>0){ corner(i,r,z); corner(i+1,r0,z0); corner(i+1,r,z); }
     }
   }
   return result;
+}
+
+// A rigid frame whose +Z points from the emitter into the play area.
+// Choose a stable lateral axis for vertical beams as well as sloped ones.
+function emitterPose(m,a,b){
+  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
+  const length=Math.hypot(dx,dy,dz);
+  if(!(length>.06))return false;
+  const x=dx/length,y=dy/length,z=dz/length;
+  const d=Math.hypot(x,z),u=d>0?z/d:1,v=d>0?-x/d:0;
+  m[0]=u; m[1]=0; m[2]=v;
+  m[4]=y*v; m[5]=z*u-x*v; m[6]=-y*u;
+  m[8]=x; m[9]=y; m[10]=z;
+  m.set(a,12);
+  return true;
+}
+
+// One ribbon per beam per eye. Its centre line stays fixed in physical space.
+// Only the direction of the transverse glow changes with the eye position.
+function beamMesh(beams,eye){
+  const data=[];
+  for(const {from:a,to:b,heat=0} of beams){
+    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],len=Math.hypot(x,y,z);
+    if(!(len>.06))continue;
+    const ex=eye[12]-a[0],ey=eye[13]-a[1],ez=eye[14]-a[2];
+    const u=y*ez-z*ey,v=z*ex-x*ez,w=x*ey-y*ex;
+    const size=Math.hypot(u,v,w);
+    if(size<1e-7)continue; // Looking precisely down the beam at its end cap.
+    function vertex(end,r){
+      const t=end?1-.028/len:.028/len, k=r/size;
+      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,0);
+    }
+    vertex(0,-.062);vertex(1,-.062);vertex(1,.062);
+    vertex(1,.062);vertex(0,.062);vertex(0,-.062);
+  }
+  return data;
 }
 
 function quad(w,h,z,part) {
@@ -528,17 +777,17 @@ function letterCanvas(letter) {
 }
 
 function paintHud(ctx,{title,detail,progress,accent}){
-  const color = accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
+  const color = accent==='hit' ? '#ffd849' : accent==='A' ? '#ff6036' : accent==='B' ? '#35c3ff' : '#77f5ce';
   ctx.clearRect(0,0,1024,244);
   ctx.beginPath();
   ctx.roundRect(3,3,1018,238,36);
   ctx.fillStyle='rgba(10,22,39,.95)';
   ctx.fill();
   ctx.lineWidth=4;
-  ctx.strokeStyle='rgba(238,251,255,.58)';
+  ctx.strokeStyle=accent==='hit' ? color : 'rgba(238,251,255,.58)';
   ctx.stroke();
   ctx.textAlign='center';
-  ctx.fillStyle='#fffdf4';
+  ctx.fillStyle=accent==='hit' ? color : '#fffdf4';
   ctx.font='900 64px Arial,sans-serif';
   ctx.fillText(title,512,90,948);
   ctx.fillStyle='#eef7fc';
@@ -656,6 +905,7 @@ function makeRenderer(gl) {
   }
   const button=mesh(buttonMesh()), glow=mesh(quad(.6,.6,.004,7));
   const panel=mesh(quad(.88,.21,0,0)), guides=mesh(), lines=mesh();
+  const emitter=mesh(emitterMesh()), ribbons=mesh(), capPose=new Float32Array(identity);
   const hudCtx=createSurface(1024,244);
   gl.activeTexture(gl.TEXTURE0);
   const hudImage=image(hudCtx.canvas);
@@ -675,9 +925,9 @@ function makeRenderer(gl) {
   }
 
   function draw(view,items,time) {
-    const {walls=[],pads=[],rays=[],tips=[],hud}=items;
+    const {walls=[],pads=[],rays=[],tips=[],beams=[],armed=false,hud}=items;
     gl.activeTexture(gl.TEXTURE0);
-    // Both eyes share dynamic vertices and the same HUD texture.
+    // Both eyes share guide vertices and the same HUD texture.
     if(time!==lastTime || items!==previous){
       stream(guides,scanMesh(walls));
       stream(lines,pointerMesh(walls,rays,tips));
@@ -723,6 +973,21 @@ function makeRenderer(gl) {
     gl.disable(gl.CULL_FACE);
     gl.depthMask(true);
     render(lines,3,identity);
+    if(beams.length){
+      gl.uniform1i(uniforms.state,armed?1:0);
+      gl.enable(gl.CULL_FACE);
+      for(const {from,to,heat=0} of beams){
+        gl.uniform1f(uniforms.press,heat);
+        if(emitterPose(capPose,from,to))render(emitter,5,capPose);
+        if(emitterPose(capPose,to,from))render(emitter,5,capPose);
+      }
+      gl.disable(gl.CULL_FACE);
+      // Draw translucent light after solid surfaces, before the HUD.
+      gl.depthMask(false);
+      stream(ribbons,beamMesh(beams,view.transform.matrix));
+      render(ribbons,4,identity);
+      gl.depthMask(true);
+    }
     gl.disable(gl.DEPTH_TEST);
     if(hud){
       gl.bindTexture(gl.TEXTURE_2D,hudImage);
@@ -753,23 +1018,25 @@ const {enterRoom} = (()=>{
 
 
 
-const help='Open Quest Settings → Environment Setup → Space Setup. Scan the room and try again.';
+
+const help='Look at a clear wall while aiming. If it stays invisible, check spatial data permissions in Quest Browser or update your room in Quest Space Setup.';
 const positionOf=pose=>pose && xyz(pose.transform.matrix);
-const sourceRay=(frame,source,space)=>{
+function sourceRay(frame,source,space){
   const m=frame.getPose(source.targetRaySpace,space)?.transform.matrix;
-  return m&&{from:xyz(m),dir:unit([-m[8],-m[9],-m[10]])};
-};
+  return m&&{from:xyz(m),dir:[-m[8],-m[9],-m[10]]};
+}
+function joint(frame,source,space,name){
+  const handle=source.hand?.get(name);
+  return handle&&frame.getJointPose?positionOf(frame.getJointPose(handle,space)):null;
+}
 function contactPoint(frame,source,space){
-  if(source.hand && frame.getJointPose){
-    const tip=source.hand.get('index-finger-tip');
-    if(tip)return positionOf(frame.getJointPose(tip,space));
-  }
+  if(source.hand && frame.getJointPose)return joint(frame,source,space,'index-finger-tip');
   if(!source.gripSpace)return null;
   const pose=frame.getPose(source.gripSpace,space);
-  if(!pose)return null;
-  return point(pose.transform.matrix,[0,0,-.045]);
+  return pose&&point(pose.transform.matrix,[0,0,-.045]);
 }
 function refreshMount(pad,walls){
+  if(!pad.plane)return true;
   const wall=walls.find(w=>w.plane===pad.plane);
   if(!wall||!contains(wall.plane.polygon,pad.local[0],pad.local[2],.16))return false;
   pad.center=point(wall.m,pad.local);
@@ -778,20 +1045,57 @@ function refreshMount(pad,walls){
 }
 function describe(err){
   if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
-    return 'Quest needs permission to use your room. Allow spatial data for this site in Quest Browser and try again.';
+    return 'Allow spatial data for this site in Quest Browser and try again.';
   if(err?.name==='NotSupportedError')
-    return 'This browser needs immersive AR, floor tracking and wall detection. Use an updated Quest Browser. '+help;
+    return 'This game needs immersive AR and floor tracking. Open this page in an updated Quest Browser.';
   return 'Could not enter mixed reality. Open this page directly in Quest Browser and close other immersive apps. '+(err?.message||'');
+}
+function cancelHitTest(handle){
+  try{handle?.cancel()}catch{} // The session may have already disposed of it.
+}
+function vibrate(sources,intensity,duration){
+  for(const src of sources){
+    try{src.gamepad?.hapticActuators?.[0]?.pulse?.(intensity,duration)?.catch?.(()=>{})}catch{}
+  }
 }
 async function enterRoom({status,sound,finish}){
   let session,gl,layer,space,renderer,live=true,error='';
-  const game=new Relay();
-  let mounts=[],held=new Map(),pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
-  let waited=0,asked=false,afterCapture=0,capturing=false,missing=0,pauseStart=null,inside=false;
+  const game=new Relay(),alarm=new LaserAlarm();
+  const held=new Map(),hitTests=new Map();
+  let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
+  let missing=0,pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
+  let noTarget=0;
+  function stopRays(){
+    for(const {handle} of hitTests.values())cancelHitTest(handle);
+    hitTests.clear();
+  }
+  // Only subscribe during placement. Use the actual controller/pinch ray,
+  // never a viewer ray for an object the player is pointing at.
+  function subscribe(source){
+    if(!session.requestHitTestSource||hitTests.has(source))return;
+    const entry={handle:null};
+    hitTests.set(source,entry);
+    try{
+      session.requestHitTestSource({space:source.targetRaySpace}).then(handle=>{
+        if(hitTests.get(source)!==entry)cancelHitTest(handle);
+        else entry.handle=handle;
+      }).catch(()=>{}); // Optional. Existing room planes may still be present.
+    }catch{}
+  }
+  function locate(frame,source,ray,walls){
+    const mapped=aim(walls,ray.from,ray.dir,mounts[0]);
+    if(mapped)return mapped;
+    const handle=hitTests.get(source)?.handle;
+    if(!handle)return;
+    try{
+      const m=frame.getHitTestResults(handle)[0]?.getPose(space)?.transform.matrix;
+      return liveWall(m,ray.from,ray.dir,mounts[0]);
+    }catch{return}
+  }
   const onEnd=()=>{
     if(!live)return;
     live=false;
-    renderer?.dispose();
+    stopRays();renderer?.dispose();
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
     finish(error);
   };
@@ -802,26 +1106,14 @@ async function enterRoom({status,sound,finish}){
     session.end().then(onEnd,onEnd);
   };
   function reset(now){
-    mounts=[];game.reset();pending=[];held.clear();armedAt=now+500;missing=0;inside=false;
+    mounts=[];game.reset();alarm.clear();course=null;pending=[];held.clear();
+    armedAt=now+500;missing=0;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
     flash=[-1e6,-1e6];sound('reset');
   }
-  function capture(){
-    asked=true;
-    if(typeof session.initiateRoomCapture!=='function'){
-      exit(help);return;
-    }
-    capturing=true;
-    try{
-      Promise.resolve(session.initiateRoomCapture()).then(()=>{
-        capturing=false;afterCapture=0;
-      },()=>exit('Room setup was cancelled or unavailable. '+help));
-    }catch(e){exit(help)}
-  }
   try{
-    // Request the XR session directly from the user gesture.
     session=await navigator.xr.requestSession('immersive-ar',{
-      requiredFeatures:['local-floor','plane-detection'],
-      optionalFeatures:['hand-tracking']
+      requiredFeatures:['local-floor'],
+      optionalFeatures:['bounded-floor','hit-test','plane-detection','hand-tracking']
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -832,24 +1124,34 @@ async function enterRoom({status,sound,finish}){
     if(!live)return;
     layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
     session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
-    space=await session.requestReferenceSpace('local-floor');
+    try{space=await session.requestReferenceSpace('bounded-floor')}
+    catch{space=await session.requestReferenceSpace('local-floor')}
     if(!live)return;
     renderer=makeRenderer(gl);
-    status('Look around to find two walls.');
+    status('Place A and B on different walls.');
     space.addEventListener('reset',()=>reset(performance.now()));
     session.addEventListener('selectstart',e=>{
-      if(session.visibilityState!=='visible')return;
+      if(session.visibilityState!=='visible'||e.inputSource.targetRayMode!=='tracked-pointer')return;
       held.set(e.inputSource,performance.now());
-      const ray=sourceRay(e.frame,e.inputSource,space);
-      if(ray && mounts.length<2)pending.push({ray,source:e.inputSource});
+      if(mounts.length<2){
+        const ray=sourceRay(e.frame,e.inputSource,space);
+        if(ray)pending.push({ray,source:e.inputSource});
+      }
     });
     session.addEventListener('selectend',e=>held.delete(e.inputSource));
     session.addEventListener('inputsourceschange',e=>{
-      for(const src of e.removed)held.delete(src);
+      for(const src of e.removed){
+        held.delete(src);cancelHitTest(hitTests.get(src)?.handle);hitTests.delete(src);
+        pending=pending.filter(p=>p.source!==src);
+      }
     });
-    session.addEventListener('visibilitychange',()=>{held.clear();pending=[];then=null});
+    session.addEventListener('visibilitychange',()=>{
+      held.clear();pending=[];then=null;alarm.forget();
+      if(session.visibilityState!=='visible')pauseStart??=performance.now();
+    });
     session.requestAnimationFrame(frameLoop);
   }catch(e){exit(describe(e))}
+
   function frameLoop(now,frame){
     if(!live||error)return;
     try{
@@ -857,105 +1159,125 @@ async function enterRoom({status,sound,finish}){
       const pose=frame.getViewerPose(space);
       const dt=then===null?0:Math.min(now-then,120);then=now;
       if(!pose || session.visibilityState!=='visible' || pose.emulatedPosition){
-        pauseStart??=now;pending=[];held.clear();
-        return;
+        pauseStart??=now;pending=[];held.clear();alarm.forget();return;
       }
       if(pauseStart!==null){
-        if(game.start!==null&&!game.done)game.start+=now-pauseStart;
+        if(game.start!==null&&!game.done)game.start+=Math.max(0,now-pauseStart);
         pauseStart=null;armedAt=now+400;
       }
-      const viewer=pose.transform.matrix;
+      const viewer=pose.transform.matrix,head=xyz(viewer);
       const hudMatrix=new Float32Array(viewer);
-      hudMatrix.set(point(viewer,[0,.32,-1.25]),12);
-      const items={pads:[],rays:[],walls:[],tips:[],hud:{matrix:hudMatrix,title:'Checking your room',detail:'Look around for two clear walls.',accent:'neutral',progress:game.count}};
+      hudMatrix.set(point(viewer,[0,.39,-1.25]),12);
+      const items={pads:[],rays:[],walls:[],tips:[],beams:[],armed:false,hud:{matrix:hudMatrix}};
       function tell(title,detail,accent='neutral'){
         Object.assign(items.hud,{title,detail,accent,progress:game.count});
       }
       const walls=[];
-      for(const plane of frame.detectedPlanes||[]){
-        const w=wallFor(plane,frame.getPose(plane.planeSpace,space)?.transform.matrix);
+      let planes;
+      try{planes=frame.detectedPlanes}catch{} // Optional feature, not granted on all browsers.
+      for(const plane of planes||[]){
+        const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
+        if(!m)continue;
+        if(plane.semanticLabel?.toLowerCase()==='ceiling' && m[13]>1.6)ceiling=m[13];
+        const w=wallFor(plane,m);
         if(w)walls.push(w);
       }
-      const n=wallCount(walls);
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
-      if(n<2 && mounts.length===0){
-        pending=[];waited+=dt;
-        if(asked)afterCapture+=dt;
-        if(!asked&&waited>3000&&!(frame.detectedPlanes?.size))capture();
-        else if((!asked&&waited>9500)||(asked&&afterCapture>(capturing?75000:9500))){
-          exit('Two distinct walls were not found. '+help);return;
-        }
-        if(!live||error)return;
-        if(asked)tell('Scan your room','Complete Space Setup, then return here.');
-        else if(waited>3000)tell('Looking for a second wall','Check that your scan includes the walls.');
-        items.walls=walls;
-      }else if(!mounts.every(m=>refreshMount(m,walls))|| (mounts.length===2&&sameWall(...mounts))){
-        missing+=dt;pending=[];
-        if(missing>2200){reset(now);waited=0;afterCapture=0}
+
+      if(!mounts.every(m=>refreshMount(m,walls))|| (mounts.length===2&&sameWall(...mounts))){
+        missing+=dt;pending=[];alarm.forget();
+        if(missing>2200)reset(now);
         tell('Rechecking the walls','Pause here while tracking recovers.');
       }else if(mounts.length<2){
         missing=0;
-        let letter=nameOf(mounts.length);
-        let first=mounts[0];
-        const choices=[];
+        eyeHeight=Math.max(eyeHeight,head[1]);
+        const letter=nameOf(mounts.length),first=mounts[0],choices=[];
         for(const source of sources){
+          subscribe(source);
           const ray=sourceRay(frame,source,space);
           if(!ray)continue;
-          const hit=aim(walls,ray.from,ray.dir,first);
+          const hit=locate(frame,source,ray,walls);
           items.rays.push({from:ray.from,to:hit?.center||step(ray.from,ray.dir,1.4),valid:!!hit&&!hit.problem});
           if(hit)choices.push({source,hit});
         }
-        const choice=choices.find(c=>!c.hit.problem&&c.source.handedness==='right')||choices.find(c=>!c.hit.problem)||choices[0];
-        const focus=choice?.hit;
-        items.walls=walls.map(w=>({points:w.points,highlight:!!focus&&!focus.problem&&focus.plane===w.plane}));
-        if(focus&&!focus.problem)items.pads.push({...focus,letter,state:'ghost',hit:0});
-        tell('Place button '+letter, !sources.length?'Show your hands or wake a controller.':
-          focus?.problem || (focus?'Pinch or press the trigger to place.':first?'Point at a different clear wall.':'Point at a clear wall within reach.'),letter);
+        const focus=(choices.find(c=>!c.hit.problem&&c.source.handedness==='right')||choices.find(c=>!c.hit.problem)||choices[0])?.hit;
+        noTarget=focus||!sources.length?0:noTarget+dt;
+        // A small preview at the aim point is enough. Leave passthrough unobstructed.
+        if(focus&&!focus.problem)items.pads.push({...focus,center:step(focus.center,focus.normal,.16),letter,state:'ghost',hit:0});
+        tell('Place button '+letter,!sources.length?'Show your hands or wake a controller.':
+          focus?.problem || (focus?'Pinch or press the trigger to place.':noTarget>5000?'Look at a bare wall and aim at it.':first?'Point at a different clear wall.':'Point at a clear wall within reach.'),letter);
+        if(noTarget>16000&&!walls.length){exit(help);return}
         for(const {ray,source} of pending.splice(0)){
-          if(now<armedAt||source.targetRayMode!=='tracked-pointer')continue;
-          const hit=aim(walls,ray.from,ray.dir,first);
+          if(now<armedAt)continue;
+          const hit=locate(frame,source,ray,walls);
           if(!hit||hit.problem)continue;
           mounts.push(hit);sound(letter);armedAt=now+500;
+          if(mounts.length===2){
+            stopRays();
+            course=buildCourse(mounts,walls,eyeHeight,ceiling);
+            items.beams=course.beams;
+          }
           items.pads=[];inside=false;break;
         }
       }else{
         missing=0;pending=[];
-        const tips=sources.map(s=>contactPoint(frame,s,space)).filter(Boolean);
-        items.tips=tips;
-        const active=mounts[game.next];
-        const close=tips.some(p=>touching(active,p));
+        const probes=[{id:'head',p:head,radius:.125}];
+        for(const src of sources){
+          const tip=contactPoint(frame,src,space);
+          if(tip){
+            items.tips.push(tip);
+            probes.push({id:src,p:tip,radius:src.hand ? .04 : .07});
+          }
+          const palm=joint(frame,src,space,'middle-finger-metacarpal');
+          if(palm)probes.push({id:src.hand,p:palm,radius:.073});
+        }
+        // Check contact before accepting a finish tap in the same frame.
+        if(game.count>0&&!game.done&&!alarm.retry&&alarm.check(course.beams,probes,now)){
+          sound('alarm');vibrate(sources,.68,190);inside=true;armedAt=now+650;
+        }
+        const index=alarm.retry?1-game.next:game.next;
+        const close=items.tips.some(p=>touching(mounts[index],p));
+        if(now>armedAt&&close&&!inside){
+          if(game.done){game.reset();alarm.clear()}
+          let accepted=false;
+          if(alarm.retry){alarm.rearm();accepted=true}
+          else accepted=game.press(index,now);
+          if(accepted){
+            sound(game.done?'win':nameOf(index));flash[index]=now;
+            armedAt=now+(game.done?950:200);vibrate(sources,.35,60);
+          }
+        }
+        const targetId=alarm.retry?1-game.next:game.next;
+        inside=items.tips.some(p=>touching(mounts[targetId],p));
+        items.armed=game.count>0&&!game.done&&!alarm.retry;
+        items.beams=game.done?[]:course.beams;
+        items.beams.forEach((beam,i)=>beam.heat=i===alarm.lastHit?Math.max(0,1-(now-alarm.at)/1150):0);
         if(game.done){
-          tell('Relay complete  ·  '+(game.elapsed(now)/1000).toFixed(2)+' s','Touch A to replay. Hold trigger or pinch to reset.');
-          if(now>armedAt&&close&&!inside){game.reset();inside=false}
+          const total=alarm.strikes+' alarm'+(alarm.strikes===1?'':'s');
+          tell('Finished  ·  '+(game.elapsed(now)/1000).toFixed(2)+' s',total+'   ·   Touch A to play again.');
+        }else{
+          const delta=sub(mounts[targetId].center,head);
+          const forward=[-viewer[8],0,-viewer[10]],right=[viewer[0],0,viewer[2]];
+          const angle=Math.atan2(dot(delta,right),dot(delta,forward));
+          const distance=Math.hypot(delta[0],delta[2]);
+          const guide=Math.abs(angle)>.59?(angle>0?'Turn right':'Turn left'):
+            distance<1.1?'Reach toward the lit button':game.count?'Dodge the lasers':'Walk to A';
+          const detail=!items.tips.length?'Show your hands or wake a controller.':guide+'  ·  '+distance.toFixed(1)+' m';
+          const letter=nameOf(targetId);
+          if(alarm.retry)tell('Alarm!  Return to '+letter,
+            Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
+          else if(!game.count)tell('Touch A to arm the lasers',detail,'A');
+          else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
-        if(!game.done){
-          if(now>armedAt&&close&&!inside&&game.press(game.next,now)){
-            const i=(game.count-1)%2;
-            sound(game.done?'win':nameOf(i));flash[i]=now;armedAt=now+(game.done?950:200);
-            const motor=sources.find(s=>s.gamepad?.hapticActuators?.length)?.gamepad?.hapticActuators?.[0];
-            try{motor?.pulse?.(.35,60)?.catch?.(()=>{})}catch{}
-          }
-          if(game.done)tell('Relay complete  ·  '+(game.elapsed(now)/1000).toFixed(2)+' s','Touch A to replay. Hold trigger or pinch to reset.');
-          else{
-            const target=mounts[game.next],delta=sub(target.center,xyz(viewer));
-            const forward=[-viewer[8],0,-viewer[10]],right=[viewer[0],0,viewer[2]];
-            const angle=Math.atan2(dot(delta,right),dot(delta,forward));
-            const guide=Math.abs(angle)>.59?(angle>0?'Turn right':'Turn left'):'Reach toward the lit button';
-            const detail=!tips.length?'Show your hands or wake a controller.':
-              guide+'  ·  '+Math.hypot(delta[0],delta[2]).toFixed(1)+' m';
-            tell('Touch '+nameOf(game.next)+'   ·   '+game.count+' / '+goal,detail,nameOf(game.next));
-          }
-        }
-        inside=tips.some(p=>touching(mounts[game.next],p));
       }
       if(mounts.length&&heldFor>450)tell('Keep holding to reset',Math.max(.1,(1800-heldFor)/1000).toFixed(1)+' s  ·  Release to keep your buttons.');
+      const lit=alarm.retry?1-game.next:game.next;
       mounts.forEach((p,i)=>{
-        const state=game.done?'success':mounts.length===2&&game.next===i?'active':'idle';
+        const state=game.done?'success':mounts.length===2&&lit===i?'active':'idle';
         items.pads.push({center:step(p.center,p.normal,.16),normal:p.normal,letter:nameOf(i),state,hit:Math.max(0,1-(now-flash[i])/300)});
       });
-      for(const pad of items.pads)if(pad.state==='ghost')pad.center=step(pad.center,pad.normal,.16);
       gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
       gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);
       gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -973,9 +1295,10 @@ return {enterRoom};
 (()=>{
 
 
+
 const el=id=>document.getElementById(id);
 const speaker=el('speaker'),modal=el('modal'),confirmButton=el('confirm'),secondary=el('secondary');
-const play=el('play'),home=el('home'),scan=el('scanRoom');
+const play=el('play'),home=el('home'),enter=el('enterRoom');
 let ctx,silent=false,inRoom=false;
 try{silent=localStorage.getItem('wr-sound')==='off'}catch{}
 function drawAudio(){
@@ -992,9 +1315,24 @@ function audioInit(){
 }
 function sound(note){
   if(silent||!ctx)return;
+  if(note==='alarm'){
+    // Two short downward sweeps stand apart from successful taps.
+    for(const offset of [0,.23]){
+      const t=ctx.currentTime+offset;
+      const osc=ctx.createOscillator(),gain=ctx.createGain();
+      osc.type='triangle';
+      osc.frequency.setValueAtTime(820,t);
+      osc.frequency.exponentialRampToValueAtTime(280,t+.19);
+      gain.gain.setValueAtTime(.001,t);
+      gain.gain.linearRampToValueAtTime(.23,t+.014);
+      gain.gain.exponentialRampToValueAtTime(.001,t+.21);
+      osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+.22);
+    }
+    return;
+  }
   const notes={A:[392,587],B:[523.25,784],win:[523,659,784,1046],reset:[392,294],start:[330,440],off:[170]}[note]||[480];
   notes.forEach((freq,i)=>{
-    const t=ctx.currentTime+i*(note==='win'?.096:.048);
+    const t=ctx.currentTime+i*(note==='win' ? .096 : .048);
     const osc=ctx.createOscillator(),gain=ctx.createGain();
     osc.type='sine';osc.frequency.setValueAtTime(freq,t);
     gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.16,t+.008);
@@ -1027,12 +1365,13 @@ function dialog(title,lines,label,action=closeDialog,other='',second=closeDialog
 }
 function instructions(){
   if(!play.hidden){
-    dialog('Practice controls',['Click the lit button or use the A and B keys. Start with A, then alternate for six taps.','The clock starts on the first tap. Press R to restart or Esc to leave.'],'Got it');
+    dialog('Practice controls',['Tap A. Guide your pointer or drag your finger around the laser lines to reach B. If you trip an alarm, tap the previous button to try that crossing again.','Alternate six taps. The A and B keys let you practice taps alone. Press R to restart or Esc to leave.'],'Got it');
   }else{
     dialog('How to play',[
-      '1. Open this page in Quest Browser and choose Scan room. Allow spatial data. Finish Space Setup if prompted.',
+      '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Stand upright and pick a clear path away from stairs and furniture.',
       '2. Aim at a clear wall and pinch or press the trigger to place A. Put B on a different wall at least 1.5 m away.',
-      '3. Walk to the lit button and reach toward it with a fingertip or controller. Alternate six taps. The buttons float in front of the walls.',
+      '3. Touch A to arm five lasers. Walk, duck and sidestep to reach B. Reach gently toward the floating buttons. Never strike a wall.',
+      '4. A hit on your headset, hands or controllers sounds the alarm. Return to the last button to retry. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');
   }
@@ -1040,83 +1379,129 @@ function instructions(){
 el('about').onclick=instructions;
 function unsupported(){
   const copyable=location.protocol==='https:'&&!!navigator.clipboard?.writeText;
-  const lines=['Open this page directly in the browser on a Meta Quest 3 or 3S to scan your room. You can play a practice round here without a headset.'];
-  if(!window.isSecureContext)lines.push('Room scanning requires a secure HTTPS page.');
-  dialog('Scan on Quest',lines,'Practice here',practice,copyable?'Copy link':'Close',async()=>{
+  const lines=['Open this page directly in the browser on a Meta Quest 3 or 3S to play in mixed reality. You can play a practice round here without a headset.'];
+  if(!window.isSecureContext)lines.push('Mixed reality requires a secure HTTPS page.');
+  dialog('Play on Quest',lines,'Practice here',practice,copyable?'Copy link':'Close',async()=>{
     if(!copyable)return closeDialog();
     try{await navigator.clipboard.writeText(location.href);secondary.textContent='Copied!'}
     catch{secondary.textContent='Select link';const box=document.createElement('input');box.value=location.href;box.readOnly=true;box.style.width='100%';el('message').replaceChildren(box);box.select()}
   });
 }
-async function setup(){
-  if(inRoom)return;
-  let supported=false;
-  try{supported=await navigator.xr?.isSessionSupported('immersive-ar')}catch{}
-  if(!supported){unsupported();return}
-  dialog('Scan your room',[
-    'Choose a clear, level space away from stairs and glass. Leave a clear path between two walls. Walk and reach gently. Never strike the wall.',
-    'Allow spatial data. Quest will reuse a saved scan or ask you to complete Space Setup. The game keeps room data on your headset.',
-    'Aim and pinch or use a trigger to place each button.'
-  ],'Enter room',startXR,'Cancel');
-}
+// Check support ahead of time so the start click can enter WebXR directly.
+let supported=!!navigator.xr;
+if(supported)navigator.xr.isSessionSupported('immersive-ar').then(value=>supported=value).catch(()=>{});
 function startXR(){
   if(inRoom)return;
-  closeDialog();audioInit();inRoom=true;scan.disabled=true;
+  if(!supported)return unsupported();
+  closeDialog();audioInit();inRoom=true;enter.disabled=true;
   enterRoom({
-    sound,status:message=>scan.title=message,
+    sound,status:message=>enter.title=message,
     finish:error=>{
-      inRoom=false;scan.disabled=false;scan.title='';
-      if(error)dialog('Room setup', [error], 'Try again',setup, 'Main menu');
+      inRoom=false;enter.disabled=false;enter.title='';
+      if(error)dialog('Room setup', [error], 'Try again',startXR, 'Main menu');
     }
   });
 }
-scan.onclick=setup;
+enter.onclick=startXR;
 const round=new Relay(),targets=['A','B'].map(id=>el('pad'+id)),hits=['A','B'].map(id=>el('hit'+id));
-let animationId=0;
+let animationId=0,alarms=0,retry=false,lastPoint=null,drag=null;
+const room=el('room'),stage=el('stage'),cursor=el('cursor');
+const lines=Array.from(document.querySelectorAll('#tripwireLines line'),line=>
+  [1,2].map(i=>[+line.getAttribute('x'+i),+line.getAttribute('y'+i),0]));
+const expected=()=>retry?1-round.next:round.next;
+const alarmTotal=()=>alarms+' alarm'+(alarms===1?'':'s');
 function clock(){
   el('time').textContent=(round.elapsed(performance.now())/1000).toFixed(2);
   if(!round.done&&!play.hidden)animationId=requestAnimationFrame(clock);
 }
 function refresh(){
-  el('instruction').textContent=round.done?'Complete!':'Tap '+nameOf(round.next);
+  const next=expected();
+  stage.classList.toggle('off',retry||!round.count||round.done);
+  el('instruction').textContent=round.done?'Complete!':retry?'Alarm!':'Tap '+nameOf(next);
   el('score').textContent=round.count+' / '+goal+' taps';
   el('marks').replaceChildren(...Array.from({length:goal},(_,i)=>{
     const t=document.createElement('i');if(i<round.count)t.className='filled';return t;
   }));
-  el('prompt').textContent=round.done?'Six taps complete. Play again to beat your time.':
-    round.count?'Follow the lit button.':'Click the lit button or use the A and B keys. The clock starts with A.';
+  el('prompt').textContent=round.done?'Six taps, '+alarmTotal()+'. Play again to beat your time.':
+    retry?'Return to '+nameOf(next)+' and tap it to rearm. Your previous taps still count.':
+    round.count?'Move around the lasers to '+nameOf(next)+'. '+alarmTotal()+' so far.':'Tap A, then guide your pointer or drag your finger around the lasers to B.';
   el('again').querySelector('span').textContent=round.done?'Play again':'Restart';
   for(let i=0;i<2;i++){
     hits[i].hidden=round.done;
-    targets[i].classList.toggle('dim',!round.done&&round.next!==i);
-    targets[i].classList.toggle('lit',!round.done&&round.next===i);
-    hits[i].setAttribute('aria-disabled',String(round.next!==i));
-    hits[i].tabIndex=i===round.next?0:-1;
+    targets[i].classList.toggle('dim',!round.done&&next!==i);
+    targets[i].classList.toggle('lit',!round.done&&next===i);
+    hits[i].setAttribute('aria-disabled',String(next!==i));
+    hits[i].tabIndex=i===next?0:-1;
   }
   if(round.done)el('again').focus({preventScroll:true});
 }
 function practice(){
   closeDialog();audioInit();sound('start');
   home.hidden=true;play.hidden=false;round.reset();
+  alarms=0;retry=false;lastPoint=null;drag=null;cursor.hidden=true;
   targets.forEach(t=>t.classList.remove('tapped'));
   cancelAnimationFrame(animationId);refresh();clock();
 }
 function leave(){
+  stage.classList.remove('off');cursor.hidden=true;drag=null;lastPoint=null;
   cancelAnimationFrame(animationId);play.hidden=true;home.hidden=false;
   for(const t of targets)t.classList.remove('lit','dim','tapped');
   hits.forEach(h=>h.hidden=true);el('practice').focus({preventScroll:true});
 }
-function tap(i){
+function tap(i,pos=null){
   if(play.hidden||round.done||modal.open)return;
-  if(!round.press(i,performance.now())){sound('off');return}
+  if(i!==expected()){sound('off');return}
+  if(retry)retry=false;
+  else if(!round.press(i,performance.now()))return;
+  lastPoint=pos;
   targets[i].classList.add('tapped');
   setTimeout(()=>targets[i].classList.remove('tapped'),240);
   sound(round.done?'win':nameOf(i));
-  if(round.done){cancelAnimationFrame(animationId);clock()}
+  if(round.done){cancelAnimationFrame(animationId);clock();cursor.hidden=true}
   refresh();
-  if(!round.done&&document.activeElement===hits[i])hits[round.next].focus({preventScroll:true});
+  if(!round.done&&document.activeElement===hits[i])hits[expected()].focus({preventScroll:true});
 }
-hits.forEach((h,i)=>h.onclick=()=>tap(i));
+// Practice uses the actual SVG line endpoints. Test the full pointer path so a
+// quick move between two events can't skip a narrow tripwire.
+function track(event){
+  const pos=new DOMPoint(event.clientX,event.clientY).matrixTransform(room.getScreenCTM().inverse());
+  const p=[pos.x,pos.y,0];
+  if(lastPoint&&!retry&&lines.some(([a,b])=>distanceSquared(lastPoint,p,a,b)<9*9)){
+    alarms++;retry=true;lastPoint=null;cursor.hidden=true;
+    sound('alarm');refresh();return null;
+  }
+  if(lastPoint&&!retry){
+    lastPoint=p;cursor.hidden=false;
+    cursor.style.left=(p[0]/780*100)+'%';cursor.style.top=(p[1]/680*100)+'%';
+  }
+  return p;
+}
+stage.addEventListener('pointermove',e=>{
+  if(play.hidden||round.done||modal.open||!lastPoint||!e.isPrimary)return;
+  track(e);
+});
+stage.addEventListener('pointerleave',()=>cursor.hidden=true);
+stage.addEventListener('pointerdown',e=>{
+  if(play.hidden||round.done||modal.open||!e.isPrimary||e.button!==0)return;
+  const p=track(e);
+  if(!p)return;
+  const i=hits.indexOf(e.target);
+  if(i!==-1)tap(i,p);
+  if(e.pointerType==='touch'&&lastPoint){
+    drag={id:e.pointerId,start:i};stage.setPointerCapture(e.pointerId);
+  }
+});
+stage.addEventListener('pointerup',e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  const start=drag.start;drag=null;
+  if(!lastPoint||retry||round.done)return;
+  const p=track(e);
+  const i=hits.indexOf(document.elementFromPoint(e.clientX,e.clientY));
+  if(p&&i!==-1&&i!==start)tap(i,p);
+});
+stage.addEventListener('pointercancel',()=>{drag=null;cursor.hidden=true});
+// Keyboard and assistive technology can still rehearse the tap sequence.
+hits.forEach((h,i)=>h.onclick=e=>{if(e.detail===0)tap(i)});
 el('practice').onclick=practice;el('again').onclick=practice;el('quit').onclick=leave;
 window.addEventListener('keydown',e=>{
   if(play.hidden||modal.open||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
