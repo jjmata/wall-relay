@@ -1,4 +1,4 @@
-import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,sameWall,contains,liveWall} from './game.js';
+import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,liveWall} from './game.js';
 import {makeRenderer} from './renderer.js';
 import {buildCourse,LaserAlarm} from './lasers.js';
 
@@ -18,14 +18,7 @@ function contactPoint(frame,source,space){
   const pose=frame.getPose(source.gripSpace,space);
   return pose&&point(pose.transform.matrix,[0,0,-.045]);
 }
-function refreshMount(pad,walls){
-  if(!pad.plane)return true;
-  const wall=walls.find(w=>w.plane===pad.plane);
-  if(!wall||!contains(wall.plane.polygon,pad.local[0],pad.local[2],.16))return false;
-  pad.center=point(wall.m,pad.local);
-  pad.normal=wall.normal.map(v=>v*pad.sign);
-  return true;
-}
+const furnitureLabels=new Set(['table','desk','couch','sofa','chair','bed','storage','seat','bench']);
 function describe(err){
   if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
     return 'Allow spatial data for this site in Quest Browser and try again.';
@@ -43,10 +36,11 @@ function vibrate(sources,intensity,duration){
 }
 export async function enterRoom({status,sound,finish}){
   let session,gl,layer,space,renderer,live=true,error='';
+  let floorSpace,unbounded,alignStart=null;
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
-  let missing=0,pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
+  let pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
   let noTarget=0;
   function stopRays(){
     for(const {handle} of hitTests.values())cancelHitTest(handle);
@@ -71,8 +65,11 @@ export async function enterRoom({status,sound,finish}){
     const handle=hitTests.get(source)?.handle;
     if(!handle)return;
     try{
-      const m=frame.getHitTestResults(handle)[0]?.getPose(space)?.transform.matrix;
-      return liveWall(m,ray.from,ray.dir,mounts[0]);
+      for(const result of frame.getHitTestResults(handle)){
+        const m=result.getPose(space)?.transform.matrix;
+        const hit=liveWall(m,ray.from,ray.dir,mounts[0]);
+        if(hit)return hit;
+      }
     }catch{return}
   }
   const onEnd=()=>{
@@ -90,13 +87,17 @@ export async function enterRoom({status,sound,finish}){
   };
   function reset(now){
     mounts=[];game.reset();alarm.clear();course=null;pending=[];held.clear();
-    armedAt=now+500;missing=0;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
+    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
     flash=[-1e6,-1e6];sound('reset');
+  }
+  function originChanged(){
+    if(unbounded){space=null;alignStart=null}
+    reset(performance.now());
   }
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['bounded-floor','hit-test','plane-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','hand-tracking']
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -107,14 +108,19 @@ export async function enterRoom({status,sound,finish}){
     if(!live)return;
     layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
     session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
-    try{space=await session.requestReferenceSpace('bounded-floor')}
-    catch{space=await session.requestReferenceSpace('local-floor')}
+    // Request free movement only for this passthrough session. The headset
+    // can decline it or interrupt tracking at any time.
+    [unbounded,floorSpace]=await Promise.all([
+      session.requestReferenceSpace('unbounded').catch(()=>null),
+      session.requestReferenceSpace('local-floor')
+    ]);
     if(!live)return;
+    if(!unbounded)space=floorSpace;
     renderer=makeRenderer(gl);
     status('Place A and B on different walls.');
-    space.addEventListener('reset',()=>reset(performance.now()));
+    (unbounded||floorSpace).addEventListener('reset',originChanged);
     session.addEventListener('selectstart',e=>{
-      if(session.visibilityState!=='visible'||e.inputSource.targetRayMode!=='tracked-pointer')return;
+      if(!space||session.visibilityState!=='visible'||e.inputSource.targetRayMode!=='tracked-pointer')return;
       held.set(e.inputSource,performance.now());
       if(mounts.length<2){
         const ray=sourceRay(e.frame,e.inputSource,space);
@@ -129,7 +135,7 @@ export async function enterRoom({status,sound,finish}){
       }
     });
     session.addEventListener('visibilitychange',()=>{
-      held.clear();pending=[];then=null;alarm.forget();
+      held.clear();pending=[];then=null;alignStart=null;alarm.forget();
       if(session.visibilityState!=='visible')pauseStart??=performance.now();
     });
     session.requestAnimationFrame(frameLoop);
@@ -139,6 +145,23 @@ export async function enterRoom({status,sound,finish}){
     if(!live||error)return;
     try{
       session.requestAnimationFrame(frameLoop);
+      if(!space){
+        if(session.visibilityState!=='visible')return;
+        // Unbounded origins can start at eye level. Measure the floor once
+        // and keep every pose, ray, surface and contact in this offset space.
+        alignStart??=now;
+        try{
+          const floor=frame.getPose(floorSpace,unbounded);
+          if(floor)space=unbounded.getOffsetReferenceSpace(floor.transform);
+          else if(now-alignStart<1500)return;
+        }catch{} // Some runtimes cannot locate the two spaces relative to each other.
+        if(!space){
+          unbounded.removeEventListener('reset',originChanged);
+          unbounded=null;
+          space=floorSpace;
+          space.addEventListener('reset',originChanged);
+        }
+      }
       const pose=frame.getViewerPose(space);
       const dt=then===null?0:Math.min(now-then,120);then=now;
       if(!pose || session.visibilityState!=='visible' || pose.emulatedPosition){
@@ -155,26 +178,27 @@ export async function enterRoom({status,sound,finish}){
       function tell(title,detail,accent='neutral'){
         Object.assign(items.hud,{title,detail,accent,progress:game.count});
       }
-      const walls=[];
-      let planes;
-      try{planes=frame.detectedPlanes}catch{} // Optional feature, not granted on all browsers.
-      for(const plane of planes||[]){
-        const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
-        if(!m)continue;
-        if(plane.semanticLabel?.toLowerCase()==='ceiling' && m[13]>1.6)ceiling=m[13];
-        const w=wallFor(plane,m);
-        if(w)walls.push(w);
-      }
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
 
-      if(!mounts.every(m=>refreshMount(m,walls))|| (mounts.length===2&&sameWall(...mounts))){
-        missing+=dt;pending=[];alarm.forget();
-        if(missing>2200)reset(now);
-        tell('Rechecking the walls','Pause here while tracking recovers.');
-      }else if(mounts.length<2){
-        missing=0;
+      // Planes are placement inputs. Once chosen, keep the pads and course
+      // together even when the runtime drops a plane as the player moves.
+      if(mounts.length<2){
+        const walls=[],furniture=[];
+        let planes;
+        try{planes=frame.detectedPlanes}catch{} // Optional on Quest.
+        for(const plane of planes||[]){
+          const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
+          if(!m)continue;
+          const label=plane.semanticLabel?.toLowerCase();
+          if(label==='ceiling' && m[13]>1.6)ceiling=m[13];
+          if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
+            furniture.push({plane,m});
+          }
+          const w=wallFor(plane,m);
+          if(w)walls.push(w);
+        }
         eyeHeight=Math.max(eyeHeight,head[1]);
         const letter=nameOf(mounts.length),first=mounts[0],choices=[];
         for(const source of sources){
@@ -189,9 +213,13 @@ export async function enterRoom({status,sound,finish}){
         noTarget=focus||!sources.length?0:noTarget+dt;
         // A small preview at the aim point is enough. Leave passthrough unobstructed.
         if(focus&&!focus.problem)items.pads.push({...focus,center:step(focus.center,focus.normal,.16),letter,state:'ghost',hit:0});
-        tell('Place button '+letter,!sources.length?'Show your hands or wake a controller.':
-          focus?.problem || (focus?'Pinch or press the trigger to place.':noTarget>5000?'Look at a bare wall and aim at it.':first?'Point at a different clear wall.':'Point at a clear wall within reach.'),letter);
-        if(noTarget>16000&&!walls.length){exit(help);return}
+        const mode=unbounded?'Unbounded':'Local floor';
+        let detail=first?'Point at a different clear wall.':'Point at a clear wall across the room.';
+        if(!sources.length)detail='Show your hands or wake a controller.';
+        else if(focus?.problem)detail=focus.problem;
+        else if(focus)detail=first?'Check your route. Pinch or trigger to place.':'Pinch or press the trigger to place.';
+        else if(noTarget>16000&&!walls.length)detail='No wall yet. Check spatial data or Space Setup.';
+        tell('Place button '+letter+'  ·  '+mode,detail,letter);
         for(const {ray,source} of pending.splice(0)){
           if(now<armedAt)continue;
           const hit=locate(frame,source,ray,walls);
@@ -199,13 +227,13 @@ export async function enterRoom({status,sound,finish}){
           mounts.push(hit);sound(letter);armedAt=now+500;
           if(mounts.length===2){
             stopRays();
-            course=buildCourse(mounts,walls,eyeHeight,ceiling);
+            course=buildCourse(mounts,walls,eyeHeight,ceiling,furniture);
             items.beams=course.beams;
           }
           items.pads=[];inside=false;break;
         }
       }else{
-        missing=0;pending=[];
+        pending=[];
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);

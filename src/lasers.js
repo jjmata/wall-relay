@@ -24,12 +24,30 @@ function edge(origin,dir,surfaces,ceiling){
   return step(origin,dir,Math.max(0,reach-.018));
 }
 
-export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6){
+// Treat horizontal surfaces such as a tabletop or couch seat as approximate
+// footprints. Probe the whole sidestep past each pair of wires, with room
+// for shoulders. This only affects which way the slanted wires lean.
+function crowded(p,q,furniture){
+  return furniture.some(({plane,m})=>{
+    const local=v=>flat(inversePoint(m,[v[0],m[13],v[2]]));
+    const a=local(p),b=local(q),poly=plane.polygon;
+    if(contains(poly,a[0],a[2]))return true;
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+      const c=poly[j],d=poly[i];
+      if(distanceSquared(a,b,[c.x,0,c.z],[d.x,0,d.z])<.24**2)return true;
+    }
+    return false;
+  });
+}
+
+export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   const [a,b]=mounts;
   const h=clamp(eyeHeight,1.0,2.1);
   ceiling=Math.max(ceiling,h+.13);
   const surfaces=walls.map(w=>({...w,center:xyz(w.m)}));
-  for(const mount of mounts)if(!mount.plane)surfaces.push(mount);
+  for(const mount of mounts){
+    if(!mount.plane||!walls.some(w=>w.plane===mount.plane))surfaces.push(mount);
+  }
   // Move the traversal line into the room even for perpendicular walls.
   const d=norm(flat(sub(b.center,a.center)));
   const inset=Math.min(.60,d*.24);
@@ -50,7 +68,14 @@ export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6){
   // against a side wall, keep the openings on the roomier side instead.
   function roomAt(station){
     const p=anchor(station,h-.18);
-    return span(p,across).map(q=>norm(sub(p,q)));
+    return span(p,across).map((q,i)=>{
+      const width=norm(sub(p,q));
+      if(!furniture.length)return width;
+      const side=i===0?-.44:.44;
+      const enter=step(p,across,side);
+      const leave=step(anchor(station*.73,h-.18),across,side);
+      return crowded(enter,leave,furniture)?0:width;
+    });
   }
   const left=roomAt(-1),right=roomAt(1),middle=roomAt(0);
   const best=clear=>clear[1]>=clear[0]?1:-1;

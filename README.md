@@ -6,15 +6,21 @@ Place two buttons on different walls. Navigate five laser tripwires while altern
 
 ## On Meta Quest 3 or 3S
 
-1. Choose an open area with a clear route between two walls. Select **Enter room** and allow spatial data if prompted. Stay upright during placement so the course can use your eye height.
+1. Select **Enter room** and allow spatial data if prompted. Look for **Unbounded** beside the placement prompt. Stay upright during placement so the course can use your eye height.
 2. Look at a wall and point at a clear spot. Pinch or press the trigger to place A. Put B on a different wall at least 1.5 m away. A longer route gives you more room to weave.
 3. Once both buttons are in place, the five lasers appear dimmed. Approach A and reach toward it with your fingertip or controller to arm them. Walk, duck and sidestep to reach B, then come back. The targets float in front of the walls.
 4. If your headset, tracked hand or controller touches a laser, the alarm sounds and the beams dim. Return to the last lit button and touch it to retry the crossing. That touch does not count toward the six taps.
 5. After the sixth tap, check your time and alarm count. Touch A to replay. Hold a pinch or trigger for two seconds to reposition both buttons. Use the Quest menu to exit.
 
-The game starts in passthrough and never starts a room scan. It requests room-scale tracking when available and falls back to local floor tracking. It uses existing wall planes or live WebXR surface hits. A live hit gives a point and surface direction, so choose actual walls rather than cabinets. If neither source is available, check Quest Browser spatial permissions or update Space Setup in the headset settings.
+## Moving around the room
 
-Keep the route clear of furniture, stairs and glass. Stay inside your physical play area. The game does not validate real-world obstacles, and touching a physical wall is unnecessary.
+The game starts in passthrough and requests WebXR `unbounded` tracking for this session. It uses `local-floor` to align the height of walls and lasers. **Local floor** in the placement prompt means the browser could not provide floor-aligned unbounded tracking. Quest may enforce its usual boundary or show system warnings. The game never changes headset settings or starts a room scan.
+
+Aim at a visible, reachable wall. The game uses existing wall planes or live WebXR surface hits, ignoring virtual dividers labeled by Quest. A live hit supplies a point and surface direction, so check the preview is on a wall. If no wall appears, check spatial data permissions in Quest Browser or update Space Setup in the headset settings.
+
+You can walk around furniture and choose a different route on each crossing. When Quest supplies labeled surfaces such as a table or couch, the game favors openings on the clearer side when placing the five lasers. It keeps the layout fixed after placement, even if a wall drops out of view or furniture moves. A tracking origin reset clears the course.
+
+Check your route before arming. Furniture information can be incomplete or out of date. The game cannot detect every obstacle or warn you about collisions. Keep clear of stairs and glass. Rearrange furniture between rounds with the headset off.
 
 ## How the alarm works
 

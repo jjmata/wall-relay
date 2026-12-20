@@ -15,6 +15,7 @@ function emitter() {
   const listeners=new Map();
   return {
     addEventListener(type,fn){listeners.set(type,fn)},
+    removeEventListener(type,fn){if(listeners.get(type)===fn)listeners.delete(type)},
     emit(type,event={}){listeners.get(type)?.(event)}
   };
 }
@@ -34,10 +35,17 @@ function wall(side){
   };
 }
 
-async function headset({mapped=true,live=false,bounded=false,hand=false,deny=false}={}){
+async function headset({mapped=true,live=false,unbounded=false,floorDelay=0,hand=false,deny=false}={}){
   let time=0, callback, head=transform(0,1.6,0);
-  const result={asks:0,subscriptions:[],cancels:0,spaces:[],finishes:[],disposed:0,sounds:[],eyes:[]};
-  const ref=emitter();
+  const result={asks:0,subscriptions:[],cancels:0,spaces:[],finishes:[],disposed:0,sounds:[],eyes:[],offsets:[]};
+  // The native unbounded origin is at eye level. Poses below are in metres
+  // relative to the floor, so they require an aligned unbounded space.
+  const floor=emitter(), ref=unbounded&&Number.isFinite(floorDelay)?emitter():floor;
+  const offset={matrix:transform(0,-1.6,0),position:{x:0,y:-1.6,z:0}};
+  const raw={...emitter(),getOffsetReferenceSpace(value){
+    result.offsets.push(value);
+    return value===offset?ref:null;
+  }};
   const pointer={
     targetRayMode:'tracked-pointer',handedness:'right',targetRaySpace:transform(),
     gripSpace:transform(),hand:hand?new Map([['index-finger-tip',transform()]]):null
@@ -51,8 +59,9 @@ async function headset({mapped=true,live=false,bounded=false,hand=false,deny=fal
     ...emitter(),visibilityState:'visible',inputSources:[pointer],
     requestReferenceSpace:async kind=>{
       result.spaces.push(kind);
-      if(!bounded&&kind==='bounded-floor')throw new Error('No tracked boundary');
-      return ref;
+      if(kind==='unbounded'&&unbounded)return raw;
+      if(kind==='local-floor')return floor;
+      throw new Error('Reference space unavailable');
     },
     requestAnimationFrame(fn){callback=fn},
     updateRenderState(){},
@@ -74,7 +83,8 @@ async function headset({mapped=true,live=false,bounded=false,hand=false,deny=fal
       if(deny)throw Object.assign(new Error(),{name:'NotAllowedError'});
       assert.equal(mode,'immersive-ar');
       assert.deepEqual([...options.requiredFeatures],['local-floor']);
-      for(const feature of ['plane-detection','bounded-floor','hit-test','hand-tracking'])
+      assert.ok(!options.optionalFeatures.includes('bounded-floor'));
+      for(const feature of ['plane-detection','unbounded','hit-test','hand-tracking'])
         assert.ok(options.optionalFeatures.includes(feature));
       return session;
     }}},
@@ -85,15 +95,18 @@ async function headset({mapped=true,live=false,bounded=false,hand=false,deny=fal
       dispose(){result.disposed++}
     })
   };
-  const enterRoom=vm.runInNewContext(source+'\nenterRoom',env);
+  const enterRoom=vm.runInNewContext('"use strict";\n'+source+'\nenterRoom',env);
   const frame={
     detectedPlanes:new Set(),
-    getPose:matrix=>({transform:{matrix}}),
-    getJointPose:matrix=>({transform:{matrix}}),
+    getPose(matrix,base){
+      if(matrix===floor&&base===raw)return floorDelay-- > 0 ? null : {transform:offset};
+      return base===ref?{transform:{matrix}}:null;
+    },
+    getJointPose:(matrix,base)=>base===ref?{transform:{matrix}}:null,
     getHitTestResults:handle=>[{
       getPose:space=>space===ref?{transform:{matrix:wall(handle.space[8]===-1).planeSpace}}:null
     }],
-    getViewerPose:()=>({transform:{matrix:head},views:[{eye:'left'},{eye:'right'}]})
+    getViewerPose:space=>space===ref?{transform:{matrix:head},views:[{eye:'left'},{eye:'right'}]}:null
   };
   function populate(){frame.detectedPlanes=new Set([wall(false),wall(true)])}
   if(mapped)populate();
@@ -115,14 +128,18 @@ async function headset({mapped=true,live=false,bounded=false,hand=false,deny=fal
     tick();
   };
   const look=p=>{head=transform(...p)};
-  return {result,session,frame,ref,move,press,tick,populate,pointer,look};
+  return {result,session,frame,ref,raw,move,press,tick,populate,pointer,look};
 }
 
-test('starts in room scale and places both buttons with live rays and no mapped planes',async()=>{
-  const {tick,press,result,pointer,frame,session}=await headset({mapped:false,live:true,bounded:true});
+test('unbounded tracking aligns live ray hits to the floor without a room map',async()=>{
+  const {tick,press,result,pointer,frame,session}=await headset({mapped:false,live:true,unbounded:true});
   Object.defineProperty(frame,'detectedPlanes',{get(){throw new Error('Optional feature unavailable')}});
-  assert.deepEqual(result.spaces,['bounded-floor']);
-  assert.match(tick().hud.title,/place button A/i);
+  assert.deepEqual(result.spaces.sort(),['local-floor','unbounded']);
+  const initial=tick();
+  assert.match(initial.hud.title,/place button A/i);
+  assert.match(initial.hud.title,/unbounded/i);
+  assert.equal(result.offsets.length,1);
+  assert.equal(result.offsets[0].position.y,-1.6);
   await Promise.resolve();
   assert.equal(tick().pads[0].state,'ghost');
   assert.equal(result.subscriptions.length,1);
@@ -134,6 +151,7 @@ test('starts in room scale and places both buttons with live rays and no mapped 
   press(true);
   const items=tick(600);
   assert.equal(items.pads.length,2);
+  assert.ok(items.pads.every(pad=>pad.center[1]===1.25));
   assert.equal(items.beams.length,5);
   assert.equal(items.armed,false);
   assert.equal(result.cancels,1);
@@ -144,7 +162,9 @@ test('starts in room scale and places both buttons with live rays and no mapped 
 
 test('late planes and visibility changes recover without opening a scan prompt',async()=>{
   const {tick,result,populate,session}=await headset({mapped:false});
-  assert.deepEqual(result.spaces,['bounded-floor','local-floor']);
+  assert.deepEqual(result.spaces.sort(),['local-floor','unbounded']);
+  assert.match(tick().hud.title,/local floor/i);
+  assert.equal(result.offsets.length,0);
   for(let i=0;i<40;i++)tick();
   assert.equal(result.asks,0);
   session.visibilityState='hidden';
@@ -159,6 +179,21 @@ test('late planes and visibility changes recover without opening a scan prompt',
   await session.end();
   assert.deepEqual(result.finishes,['']);
   assert.equal(result.disposed,1);
+});
+
+test('a horizontal surface before a live wall hit does not intercept placement',async()=>{
+  const {tick,frame,press,result}=await headset({mapped:false,live:true,unbounded:true});
+  const hits=frame.getHitTestResults;
+  frame.getHitTestResults=handle=>[
+    {getPose:()=>null},
+    {getPose:()=>({transform:{matrix:transform(0,1.25,-1)}})},
+    ...hits(handle)
+  ];
+  tick();
+  await Promise.resolve();
+  assert.equal(tick().pads[0].center[2],-1.84);
+  press();
+  assert.deepEqual(result.sounds,['A']);
 });
 
 for(const hand of [false,true])test('saved room, placement, full relay and replay using '+(hand?'finger tips':'controller grips'),async()=>{
@@ -204,26 +239,116 @@ for(const hand of [false,true])test('saved room, placement, full relay and repla
   assert.deepEqual(result.finishes,['']);
 });
 
-test('long hold clears placements and temporary tracking loss suspends play',async()=>{
-  const {tick,press,frame,result}=await headset();
+test('unbounded placement waits for the floor, then keeps A when only B is in view',async()=>{
+  const {tick,press,frame,result,move,look,raw}=await headset({unbounded:true,floorDelay:2,hand:true});
+  tick();tick();
+  assert.equal(result.offsets.length,0);
+  assert.match(tick().hud.title,/unbounded/i);
+  press();
+  frame.detectedPlanes=new Set([wall(true)]);
+  for(let i=0;i<35;i++)tick();
+  assert.match(result.items.hud.title,/place button B/i);
+  press(true);
+  const preview=tick(600);
+  assert.deepEqual(result.sounds,['A','B']);
+  assert.equal(preview.beams.length,5);
+  assert.deepEqual(preview.pads[0].center,[0,1.25,-1.84]);
+  assert.deepEqual(preview.pads[1].center,[1.84,1.25,0]);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick().armed,true);
+  assert.equal(result.offsets.length,1);
+  raw.emit('reset');
+  assert.match(tick().hud.title,/place button A.*unbounded/i);
+  assert.equal(result.offsets.length,2);
+  assert.equal(result.sounds.at(-1),'reset');
+});
+
+test('missing floor alignment switches to local floor and transfers reset handling',async()=>{
+  const {tick,result,press,raw,ref}=await headset({unbounded:true,floorDelay:Infinity});
+  tick();
+  assert.equal(tick(1499),undefined);
+  const fallback=tick(1);
+  assert.deepEqual(result.finishes,[]);
+  assert.match(fallback.hud.title,/place button A.*local floor/i);
+  assert.equal(result.offsets.length,0);
+  press();
+  raw.emit('reset');
+  assert.match(tick().hud.title,/place button B/i);
+  assert.deepEqual(result.sounds,['A']);
+  ref.emit('reset');
+  assert.match(tick().hud.title,/place button A/i);
+  assert.deepEqual(result.sounds,['A','reset']);
+});
+
+test('walking around moving furniture and losing wall planes leaves the active round intact',async()=>{
+  const {tick,press,frame,result,move,look,session}=await headset({unbounded:true});
+  // This seat occupies the side normally favored by the first diagonal.
+  const furniture={
+    semanticLabel:'couch',orientation:'horizontal',planeSpace:transform(0,.6,-.8),
+    polygon:[[-.35,-.3],[.35,-.3],[.35,.3],[-.35,.3]].map(([x,z])=>({x,y:0,z}))
+  };
+  frame.detectedPlanes.add(furniture);
+  tick(); press(); tick(600); press(true);
+  const preview=tick(600);
+  assert.equal(preview.pads[0].center[2],-1.84);
+  assert.ok(preview.beams[1].from[1]>preview.beams[1].to[1]);
+  const originalBeams=structuredClone(preview.beams);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick().armed,true);
+  frame.detectedPlanes=new Set([furniture]);
+  move();
+  for(let i=0;i<40;i++){
+    furniture.planeSpace[12]=i*.05;
+    look([-i*.08,1.6,-1.4]);
+    const items=tick();
+    assert.equal(items.hud.progress,1);
+    assert.equal(items.armed,true);
+    assert.deepEqual(items.pads.map(p=>p.center),preview.pads.map(p=>p.center));
+    assert.deepEqual(items.beams,originalBeams);
+  }
+  session.visibilityState='hidden';
+  session.emit('visibilitychange');
+  frame.detectedPlanes.clear();
+  look([1.4,1.6,0]);
+  tick(3000);
+  session.visibilityState='visible';
+  session.emit('visibilitychange');
+  assert.equal(tick().hud.progress,1);
+  tick(600);move(true);
+  assert.equal(tick().hud.progress,2);
+  assert.deepEqual(result.sounds,['A','B','A','B']);
+  assert.deepEqual(result.finishes,[]);
+});
+
+test('lost viewer tracking suspends play and long hold clears placements',async()=>{
+  const {tick,press,frame,result,move,look}=await headset();
   tick(); press(); tick(600); press(true); tick(600);
-  const previous=frame.detectedPlanes;
-  frame.detectedPlanes=new Set();
-  assert.match(tick().hud.title,/rechecking/i);
-  frame.detectedPlanes=previous;
+  const getViewerPose=frame.getViewerPose;
+  frame.getViewerPose=()=>null;
+  look([0,1.6,-1.4]);move(false);
+  for(let i=0;i<35;i++)tick();
+  assert.deepEqual(result.sounds,['A','B']);
+  frame.getViewerPose=getViewerPose;
   assert.equal(tick().pads.length,2);
+  assert.equal(result.items.hud.progress,0);
+  move();
   press(true,true);
   assert.match(tick(700).hud.title,/holding/i);
   assert.match(tick(1200).hud.title,/place button A/i);
   assert.equal(result.sounds.at(-1),'reset');
 });
 
-test('without live hits or maps, wall guidance appears instead of forcing a scan',async()=>{
-  const {tick,result}=await headset({mapped:false});
+test('without live hits or maps, wall guidance stays in XR and accepts late planes',async()=>{
+  const {tick,result,populate,press}=await headset({mapped:false});
   for(let i=0;i<180&&!result.finishes.length;i++)tick();
   assert.equal(result.asks,0);
-  assert.match(result.finishes[0],/Space Setup/);
-  assert.equal(result.disposed,1);
+  assert.deepEqual(result.finishes,[]);
+  assert.match(result.items.hud.detail,/wall|spatial|space setup/i);
+  assert.equal(result.disposed,0);
+  populate();
+  assert.equal(tick().pads[0].state,'ghost');
+  press();tick(600);press(true);
+  assert.equal(tick().beams.length,5);
 });
 
 test('permission denial gives a useful error without allocating a renderer',async()=>{

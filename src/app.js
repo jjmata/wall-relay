@@ -73,10 +73,10 @@ function instructions(){
     dialog('Practice controls',['Tap A. Guide your pointer or drag your finger around the laser lines to reach B. If you trip an alarm, tap the previous button to try that crossing again.','Alternate six taps. The A and B keys let you practice taps alone. Press R to restart or Esc to leave.'],'Got it');
   }else{
     dialog('How to play',[
-      '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Stand upright and pick a clear path away from stairs and furniture.',
-      '2. Aim at a clear wall and pinch or press the trigger to place A. Put B on a different wall at least 1.5 m away.',
-      '3. Touch A to arm five lasers. Walk, duck and sidestep to reach B. Reach gently toward the floating buttons. Never strike a wall.',
-      '4. A hit on your headset, hands or controllers sounds the alarm. Return to the last button to retry. Alternate six taps to finish.',
+      '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Unbounded lets you use the whole room. Local floor means Quest may limit your range.',
+      '2. Stand upright. Point at a wall and pinch or press the trigger to place A. Place B on another wall at least 1.5 m away.',
+      '3. Check your route around furniture and stay away from stairs. Touch the floating A to arm the lasers. Duck and sidestep to B.',
+      '4. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');
   }

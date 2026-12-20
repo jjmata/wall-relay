@@ -92,6 +92,25 @@ test('compact opposing walls leave a passable opening on one side',()=>{
   assert.equal(walk(beams,[path[0],path.at(-1)]),1);
 });
 
+test('furniture can turn both openings to the clear side without adding a barrier',()=>{
+  // A long couch along the +Z side covers the usual approach at the A end.
+  const plane={semanticLabel:'couch',polygon:[
+    [-1.2,-.36],[1.2,-.36],[1.2,.36],[-1.2,.36]
+  ].map(([x,z])=>({x,z}))};
+  const couch=z=>({plane,m:[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,.5,z,1]});
+  const layout=z=>buildCourse(pair,walls,1.67,ceiling,[couch(z)]).beams;
+  const beams=layout(.8);
+  assert.equal(beams.length,5);
+  assert.deepEqual(beams[2],course.beams[2]);
+  for(const i of [1,3])assert.ok(beams[i].to[1]<beams[i].from[1]);
+  const path=[[-1.4,1.67,0],[-1.18,1.4,-.44],[1.18,1.4,-.44],[1.4,1.67,0]];
+  assert.equal(walk(beams,path),0);
+  assert.equal(walk(beams,[...path].reverse()),0);
+  const moved=layout(-.8);
+  for(const i of [1,3])assert.ok(moved[i].to[1]>moved[i].from[1]);
+  assert.deepEqual(layout(1.4),course.beams);
+});
+
 const wire=[{from:[0,0,0],to:[0,2,0]}];
 const hand=(x,y=1,id='right')=>[{id,p:[x,y,0],radius:.05}];
 test('swept hand strikes once, retry requires rearming, clearing resets total',()=>{

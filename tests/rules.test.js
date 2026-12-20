@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Relay, goal, nameOf, aim, wallCount, wallFor, point, inversePoint, touching, contains, unit } from '../src/game.js';
+import { Relay, goal, nameOf, aim, liveWall, wallCount, wallFor, point, inversePoint, touching, contains, unit } from '../src/game.js';
 
 // XRPlane is flat in local XZ. Local +Y maps to the wall normal and
 // local +Z points down. Matrices use WebXR's column-major order.
@@ -35,6 +35,7 @@ test('local wall coordinates round-trip on a translated, oblique plane',()=>{
 test('wall detection supports missing labels and excludes floors and furniture',()=>{
   assert.ok(wallFor(plane({semanticLabel:null,orientation:null}),pose()));
   assert.ok(wallFor(plane({semanticLabel:'WALL_FACE'}),pose()));
+  assert.equal(wallFor(plane({semanticLabel:'INVISIBLE_WALL_FACE'}),pose()),null);
   assert.equal(wallFor(plane({semanticLabel:'table'}),pose()),null);
   assert.equal(wallFor(plane({orientation:'horizontal'}),pose()),null);
   const flat=new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
@@ -43,6 +44,17 @@ test('wall detection supports missing labels and excludes floors and furniture',
   low.polygon.forEach(p=>p.z*=.4);
   assert.equal(wallFor(low,pose()),null);
   assert.equal(wallFor(plane(),null),null);
+});
+
+test('live hits and mapped rays can both reach the far side of a large room',()=>{
+  const matrix=pose(0,-12.5);
+  const surface=wallFor(plane(),matrix);
+  for(const hit of [liveWall(matrix,eye,straight),aim([surface],eye,straight)]){
+    assert.equal(hit.problem,'');
+    close(hit.center,[0,1.25,-12.5]);
+  }
+  assert.equal(liveWall(pose(0,-40),eye,straight),undefined);
+  assert.equal(aim([wallFor(plane(),pose(0,-40))],eye,straight),undefined);
 });
 
 test('rays pick nearest intersection inside a wall and orient the face toward the player',()=>{

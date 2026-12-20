@@ -30,7 +30,9 @@ export function inversePoint(m,p){
 }
 export function wallFor(plane,m){
   const label=(plane.semanticLabel||'').toLowerCase();
-  if(!m || (label && !['wall','wall_face','invisible_wall_face','unknown','other'].includes(label)) || plane.orientation==='horizontal'||Math.abs(m[5])>.14 || plane.polygon.length<3)return null;
+  // Quest can close an open-plan room with an invisible wall. Only physical
+  // walls should catch the pointer or terminate a laser.
+  if(!m || (label && !['wall','wall_face','unknown','other'].includes(label)) || plane.orientation==='horizontal'||Math.abs(m[5])>.14 || plane.polygon.length<3)return null;
   const points=Array.from(plane.polygon,p=>point(m,[p.x,0,p.z]));
   const ys=points.map(p=>p[1]);
   const height=Math.max(...ys)-Math.min(...ys);
@@ -68,13 +70,16 @@ function checkPlacement(hit,first){
   else if(t<.55)hit.problem='Step back from the wall';
   return hit;
 }
+// Both mapped and live targets can be across a large room. Stay inside
+// the renderer's 35 m far plane and let the device determine sensing range.
+const maxAimDistance=30;
 // A live hit yields a point and local +Y surface normal, without a room mesh.
 // Keep the point in the active floor space. A reference-space reset clears it.
 export function liveWall(m,origin,dir,first=null){
   if(!m||Math.abs(m[5])>.21)return;
   const center=xyz(m),delta=sub(center,origin),t=norm(delta);
   const normal=unit([m[4],0,m[6]]);
-  if(!Number.isFinite(t)||t>8||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
+  if(!Number.isFinite(t)||t>maxAimDistance||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
   const sign=dot(normal,dir)>0?-1:1;
   return checkPlacement({center,normal:normal.map(v=>v*sign),t,problem:''},first);
 }
@@ -85,7 +90,7 @@ export function aim(walls,origin,dir,first=null){
     const d=dot(normal,dir);
     if(Math.abs(d)<.03)continue;
     const t=dot(normal,sub(xyz(m),origin))/d;
-    if(t<=0 || t>10 || (hit&&t>=hit.t))continue;
+    if(t<=0 || t>maxAimDistance || (hit&&t>=hit.t))continue;
     const center=step(origin,dir,t),local=inversePoint(m,center);
     if(!contains(plane.polygon,local[0],local[2]))continue;
     const sign=d>0?-1:1;
