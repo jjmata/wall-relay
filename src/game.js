@@ -70,8 +70,7 @@ function checkPlacement(hit,first){
   else if(t<.55)hit.problem='Step back from the wall';
   return hit;
 }
-// Both mapped and live targets can be across a large room. Stay inside
-// the renderer's 35 m far plane and let the device determine sensing range.
+// Both mapped and live targets can be across a large room.
 const maxAimDistance=30;
 // A live hit yields a point and local +Y surface normal, without a room mesh.
 // Keep the point in the active floor space. A reference-space reset clears it.

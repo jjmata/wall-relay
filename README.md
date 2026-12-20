@@ -24,7 +24,9 @@ Check your route before arming. Furniture information can be incomplete or out o
 
 ## How the alarm works
 
-The two buttons define the route. The course places two near-vertical beams, two diagonal beams and a transverse beam across that route, independently of the button faces. It clips each line against the floor, ceiling and known wall polygons. When complete wall geometry is unavailable, it uses the local wall hits and limits beam lengths. Narrow routes favor a single opening. Wider routes can alternate sides.
+The two buttons define the route. Two near-vertical beams, two diagonals and one transverse beam cross it. The preview shows how many of the ten ends are fitted. Look toward the walls and ceiling to give Quest a chance to locate missing surfaces. You can start at any count.
+
+Each end uses the nearest intersection with a reported room polygon or scene mesh. Floor tracking supplies ground level. During preview the game also requests live hits for unresolved ends. When no surface is available the light fades without a floating mount. Touching A locks the layout for the round. The alarm uses the visible beams and ignores the dim outer tips.
 
 The alarm checks movement since the previous frame against the finite beam segments. It tracks a small volume around the headset, controllers, palms and index fingertips. The torso, legs and untracked hands are outside this first collision model. Room data stays in memory for the session. Only the sound preference is saved locally.
 

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aim, dot, norm, step, sub, wallFor} from '../src/game.js';
-import {buildCourse, distanceSquared, LaserAlarm} from '../src/lasers.js';
+import {buildCourse, fitCourse, fitLiveEnd, distanceSquared, LaserAlarm} from '../src/lasers.js';
 
 const ceiling=2.45;
-function wall(x,z,nx,nz,r){
+function wall(x,z,nx,nz,r,height=ceiling){
   const plane={semanticLabel:'wall',orientation:'vertical',
-    polygon:[[-r,0],[r,0],[r,ceiling],[-r,ceiling]].map(([x,z])=>({x,y:0,z}))};
+    polygon:[[-r,0],[r,0],[r,height],[-r,height]].map(([x,z])=>({x,y:0,z}))};
   // Local +Y points into the room, +Z is up.
   return wallFor(plane,[ -nz,0,nx,0, nx,0,nz,0, 0,1,0,0, x,0,z,1 ]);
 }
@@ -17,6 +17,70 @@ const pair=[mount([-1,0,0]),mount([1,0,0])];
 const course=buildCourse(pair,walls,1.67,ceiling);
 const close=(x,y,eps=1e-5)=>assert.ok(Math.abs(x-y)<eps,x+' ≠ '+y);
 
+function roof(height,x=0,width=12,slope=0){
+  const c=Math.cos(slope),s=Math.sin(slope);
+  return {
+    m:[1,0,0,0, 0,c,s,0, 0,-s,c,0, x,height,0,1],normal:[0,c,s],
+    plane:{polygon:[[-width,-16],[width,-16],[width,16],[-width,16]].map(([x,z])=>({x,z}))}
+  };
+}
+const hall=[wall(-12,0,1,0,8,9),wall(12,0,-1,0,8,9),
+  wall(0,-8,0,1,12,9),wall(0,8,0,-1,12,9)];
+const ends=[-1,1].map(sign=>aim(hall,[0,1.25,0],[sign,0,0]));
+
+test('24 × 16 × 9 m hall fits all ten mounts to real surfaces with no length cap',()=>{
+  const {beams,rays}=buildCourse(ends,hall,1.67,[roof(9)]);
+  assert.equal(rays.length,10);
+  for(const {beam,key,dir} of rays){
+    const [x,y,z]=beam[key],n=beam[key+'Normal'];
+    assert.ok(Math.abs(x)<12&&Math.abs(z)<=8.000001&&y>=-1e-6&&y<=9.000001);
+    close(Math.min(8-Math.abs(z),y,9-y),0);
+    assert.ok(n&&dot(n,dir)<0);
+    close(norm(n),1);
+  }
+  close(beams[0].to[1],9);
+  close(beams[4].to[1],9);
+  close(beams[2].from[2],-8);
+  close(beams[2].to[2],8);
+  close(beams[1].to[2],8);
+  close(beams[3].from[2],-8);
+  const alarm=new LaserAlarm();
+  assert.equal(alarm.check(beams,[{id:'hand',p:[0,beams[2].from[1],6],radius:.04}],0),true);
+  assert.equal(alarm.lastHit,2);
+});
+
+test('sloped ceiling and lower adjoining ceiling clip only inside their individual polygons',()=>{
+  const pitch=.27;
+  const {beams}=buildCourse(ends,hall,1.6,[roof(8,-6,6,pitch),roof(5,6,6),roof(2,23,2)]);
+  const left=beams[0],right=beams[4];
+  close(left.to[1],8-Math.tan(pitch)*left.to[2]);
+  close(left.toNormal[2],-Math.sin(pitch));
+  close(right.to[1],5);
+  close(right.toNormal[1],-1);
+});
+
+test('missing ceiling and side walls stay open and accept late measurements past the fade',()=>{
+  const course=buildCourse(ends,hall.slice(0,2),1.6);
+  const [upright,,cross]=course.beams;
+  assert.equal(upright.toNormal,null);
+  close(upright.from[1],0);
+  assert.equal(cross.fromNormal,null);
+  assert.equal(cross.toNormal,null);
+  const alarm=new LaserAlarm();
+  assert.equal(alarm.check([cross],[{id:'hand',p:cross.to,radius:.05}],0),false);
+  fitCourse(course,[roof(15)]);
+  close(upright.to[1],15);
+  const ray=course.rays.find(r=>r.beam===cross&&r.key==='to');
+  const m=[1,0,0,0,0,0,1,0,0,-1,0,0,0,cross.to[1],19,1];
+  assert.equal(fitLiveEnd(ray,[...m.slice(0,12),2,m[13],19,1]),false);
+  assert.equal(fitLiveEnd(ray,m),true);
+  close(cross.to[2],19);
+  close(cross.toNormal[2],-1);
+  fitCourse(course,hall);
+  close(cross.to[2],8);
+  assert.equal(fitLiveEnd(ray,m),false);
+});
+
 test('five separate crosswise wires terminate in the room and leave both buttons clear',()=>{
   const {beams,forward}=course;
   assert.equal(beams.length,5);
@@ -26,8 +90,8 @@ test('five separate crosswise wires terminate in the room and leave both buttons
     close(dot(sub(to,from),forward),0);
     assert.ok(norm(sub(from,to))>1);
     for(const [x,y,z] of [from,to]){
-      assert.ok(Math.abs(x)<2 && Math.abs(z)<1.55 && y>0 && y<ceiling);
-      assert.ok(Math.min(1.55-Math.abs(z), y, ceiling-y)<.025);
+      assert.ok(Math.abs(x)<2 && Math.abs(z)<=1.55+1e-6 && y>=-1e-6 && y<=ceiling+1e-6);
+      close(Math.min(1.55-Math.abs(z), y, ceiling-y),0);
     }
     for(const {center} of pair)assert.ok(distanceSquared(center,center,from,to)>.75**2);
   }
@@ -45,8 +109,8 @@ test('adjacent live wall hits bound angled tripwires even without a stored room 
     close(dot(sub(to,from),forward),0);
     for(const p of [from,to]){
       assert.ok(p.every(Number.isFinite));
-      assert.ok(p[1]>0 && p[1]<ceiling);
-      for(const m of mounts)assert.ok(dot(sub(p,m.center),m.normal)>0);
+      assert.ok(p[1]>=-1e-6 && p[1]<=ceiling+1e-6);
+      for(const m of mounts)assert.ok(dot(sub(p,m.center),m.normal)>=-1e-6);
     }
   }
 });

@@ -6,7 +6,8 @@ const moduleCode=(file,exports)=>{
   return exports?'const {'+exports+'} = (()=>{\n'+js+'\nreturn {'+exports+'};\n})();\n':'(()=>{\n'+js+'\n})();';
 };
 const js=moduleCode('src/game.js','Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount,liveWall')+
-  moduleCode('src/lasers.js','buildCourse,LaserAlarm,distanceSquared')+
+  moduleCode('src/mesh.js','meshHit')+
+  moduleCode('src/lasers.js','buildCourse,fitCourse,fitLiveEnd,beamPath,lensDepth,LaserAlarm,distanceSquared')+
   moduleCode('src/renderer.js','makeRenderer')+moduleCode('src/quest.js','enterRoom')+moduleCode('src/app.js');
 new Script('"use strict";\n'+js);
 const html=source('src/page.html').replace('/*STYLE*/',()=>source('src/style.css')).replace('<!--TITLE-->',()=>source('src/title.svg')).replace('<!--ROOM-->',()=>source('src/room.svg')).replace('/*APP*/',()=>js);

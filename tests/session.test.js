@@ -35,9 +35,9 @@ function wall(side){
   };
 }
 
-async function headset({mapped=true,live=false,unbounded=false,floorDelay=0,hand=false,deny=false}={}){
+async function headset({mapped=true,live=false,probes=false,unbounded=false,floorDelay=0,hand=false,deny=false}={}){
   let time=0, callback, head=transform(0,1.6,0);
-  const result={asks:0,subscriptions:[],cancels:0,spaces:[],finishes:[],disposed:0,sounds:[],eyes:[],offsets:[]};
+  const result={asks:0,subscriptions:[],probes:[],cancels:0,spaces:[],finishes:[],disposed:0,sounds:[],eyes:[],offsets:[]};
   // The native unbounded origin is at eye level. Poses below are in metres
   // relative to the floor, so they require an aligned unbounded space.
   const floor=emitter(), ref=unbounded&&Number.isFinite(floorDelay)?emitter():floor;
@@ -68,9 +68,17 @@ async function headset({mapped=true,live=false,unbounded=false,floorDelay=0,hand
     end:async()=>session.emit('end')
   };
   session.initiateRoomCapture=async()=>{result.asks++};
-  if(live)session.requestHitTestSource=async({space})=>{
+  if(live||probes)session.requestHitTestSource=({space,offsetRay})=>{
+    if(offsetRay){
+      // The test controls which world rays have arrived, including any
+      // that finish after arming, resetting or ending the session.
+      const {promise,resolve}=Promise.withResolvers();
+      const probe={space,offsetRay,hits:[],cancels:0,cancel(){this.cancels++},ready(){resolve(this)}};
+      result.probes.push(probe);
+      return promise;
+    }
     result.subscriptions.push(space);
-    return {space,cancel:()=>result.cancels++};
+    return Promise.resolve({space,cancel:()=>result.cancels++});
   };
   const gl={
     makeXRCompatible:async()=>{},getExtension:()=>null,bindFramebuffer(){},
@@ -84,11 +92,12 @@ async function headset({mapped=true,live=false,unbounded=false,floorDelay=0,hand
       assert.equal(mode,'immersive-ar');
       assert.deepEqual([...options.requiredFeatures],['local-floor']);
       assert.ok(!options.optionalFeatures.includes('bounded-floor'));
-      for(const feature of ['plane-detection','unbounded','hit-test','hand-tracking'])
+      for(const feature of ['plane-detection','mesh-detection','unbounded','hit-test','hand-tracking'])
         assert.ok(options.optionalFeatures.includes(feature));
       return session;
     }}},
     document:{createElement:()=>({...emitter(),getContext:()=>gl})},
+    XRRay:probes?class{constructor(origin,direction){this.origin=origin;this.direction=direction}}:undefined,
     XRWebGLLayer:class{getViewport(){return {x:0,y:0,width:900,height:900}}},
     makeRenderer:()=>({
       draw(view,items){result.items=items;result.eyes.push(view.eye)},
@@ -103,9 +112,10 @@ async function headset({mapped=true,live=false,unbounded=false,floorDelay=0,hand
       return base===ref?{transform:{matrix}}:null;
     },
     getJointPose:(matrix,base)=>base===ref?{transform:{matrix}}:null,
-    getHitTestResults:handle=>[{
-      getPose:space=>space===ref?{transform:{matrix:wall(handle.space[8]===-1).planeSpace}}:null
-    }],
+    getHitTestResults(handle){
+      const hits=handle.offsetRay?handle.hits:[wall(handle.space[8]===-1).planeSpace];
+      return hits.map(matrix=>({getPose:space=>space===ref?{transform:{matrix}}:null}));
+    },
     getViewerPose:space=>space===ref?{transform:{matrix:head},views:[{eye:'left'},{eye:'right'}]}:null
   };
   function populate(){frame.detectedPlanes=new Set([wall(false),wall(true)])}
@@ -194,6 +204,108 @@ test('a horizontal surface before a live wall hit does not intercept placement',
   assert.equal(tick().pads[0].center[2],-1.84);
   press();
   assert.deepEqual(result.sounds,['A']);
+});
+
+function ceiling(height){
+  return {
+    orientation:'horizontal',semanticLabel:'ceiling',planeSpace:transform(0,height,0),
+    polygon:[[-10,-10],[10,-10],[10,10],[-10,10]].map(([x,z])=>({x,y:0,z}))
+  };
+}
+
+test('a late ceiling above the preview tips fits the lasers until A arms them',async()=>{
+  const {tick,press,frame,look,move,result}=await headset({unbounded:true});
+  Object.defineProperty(frame,'detectedMeshes',{get(){throw new Error('Meshes unavailable')}});
+  tick();press();tick(600);press(true);
+  const preview=tick();
+  assert.equal(preview.beams[0].toNormal,null);
+  assert.ok(preview.beams[0].to[1]<7.5);
+  const roof=ceiling(7.5);
+  frame.detectedPlanes.add(roof);
+  const fitted=tick(500);
+  for(const i of [0,4]){
+    assert.ok(Math.abs(fitted.beams[i].to[1]-7.5)<1e-5);
+    assert.equal(fitted.beams[i].toNormal[1],-1);
+  }
+  assert.match(fitted.hud.detail,/9\/10 ends fitted/);
+  roof.planeSpace=transform(0,9,0);
+  assert.ok(Math.abs(tick(500).beams[0].to[1]-9)<1e-5);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick().armed,true);
+  const frozen=structuredClone(fitted.beams);
+  frame.detectedPlanes.add(ceiling(2.5));
+  assert.deepEqual(structuredClone(tick(600).beams),frozen);
+  assert.deepEqual(result.finishes,[]);
+});
+
+test('late structural meshes and their revisions refine the preview, ignoring furniture meshes',async()=>{
+  const {tick,press,frame,move,look}=await headset();
+  const mesh={
+    semanticLabel:'global_mesh',meshSpace:transform(0,6.25,0),lastChangedTime:1,
+    vertices:new Float32Array([-10,0,-10, 10,0,-10, 0,0,10]),
+    indices:new Uint32Array([0,1,2])
+  };
+  frame.detectedMeshes=new Set([{...mesh,semanticLabel:'table',meshSpace:transform(0,2,0)}]);
+  tick();press();tick(600);press(true);
+  assert.equal(tick().beams[0].toNormal,null);
+  frame.detectedMeshes.add(mesh);
+  assert.ok(Math.abs(tick(500).beams[0].to[1]-6.25)<1e-5);
+  mesh.meshSpace=transform(0,4.5,0);mesh.lastChangedTime++;
+  assert.ok(Math.abs(tick(500).beams[0].to[1]-4.5)<1e-5);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick().armed,true);
+  mesh.meshSpace=transform(0,3,0);mesh.lastChangedTime++;
+  assert.ok(Math.abs(tick(500).beams[0].to[1]-4.5)<1e-5);
+});
+
+test('world rays fit only missing ends and release active and pending probes when armed',async()=>{
+  const {tick,press,ref,look,move,result,session}=await headset({unbounded:true,probes:true});
+  tick();await Promise.resolve();
+  press();tick(600);press(true);
+  const preview=tick(),probes=result.probes;
+  const missing=preview.beams.flatMap(b=>[b.fromNormal,b.toNormal]).filter(n=>!n);
+  assert.equal(probes.length,missing.length);
+  for(const {space,offsetRay} of probes){
+    assert.equal(space,ref);
+    assert.equal(offsetRay.origin.w,1);
+    assert.equal(offsetRay.direction.w,0);
+  }
+  const live=probes.find(p=>p.offsetRay.direction.y>.9);
+  const delayed=probes.find(p=>p.offsetRay.direction.y===0);
+  assert.ok(live&&delayed);
+  for(const probe of probes)if(probe!==delayed)probe.ready();
+  await Promise.resolve();
+  const {origin:o,direction:d}=live.offsetRay;
+  const t=(8-o.y)/d.y;
+  live.hits=[transform(o.x+2,8,o.z)];
+  assert.equal(tick().beams[0].toNormal,null);
+  assert.equal(live.cancels,0);
+  live.hits.push(transform(o.x+t*d.x,8,o.z+t*d.z));
+  assert.ok(Math.abs(tick().beams[0].to[1]-8)<1e-5);
+  assert.equal(live.cancels,1);
+  look([0,1.6,-1.4]);move(false);
+  assert.equal(tick(600).armed,true);
+  for(const probe of probes)assert.equal(probe.cancels,probe===delayed?0:1);
+  delayed.ready();await Promise.resolve();
+  await session.end();
+  assert.ok(probes.every(p=>p.cancels===1));
+  assert.equal(result.cancels,1); // Original button placement ray.
+});
+
+for(const event of ['reset','end'])test('preview '+event+' cancels unresolved world rays exactly once',async()=>{
+  const {tick,press,raw,session,result}=await headset({unbounded:true,probes:true});
+  tick();await Promise.resolve();
+  press();tick(600);press(true);
+  const [first,...pending]=result.probes;
+  assert.ok(first&&pending.length);
+  first.ready();await Promise.resolve();
+  if(event==='reset')raw.emit('reset');
+  else await session.end();
+  assert.equal(first.cancels,1);
+  for(const p of pending)p.ready();
+  await Promise.resolve();
+  assert.ok(result.probes.every(p=>p.cancels===1));
+  if(event==='reset')assert.match(tick().hud.title,/place button A/i);
 });
 
 for(const hand of [false,true])test('saved room, placement, full relay and replay using '+(hand?'finger tips':'controller grips'),async()=>{
@@ -304,7 +416,7 @@ test('walking around moving furniture and losing wall planes leaves the active r
     assert.equal(items.hud.progress,1);
     assert.equal(items.armed,true);
     assert.deepEqual(items.pads.map(p=>p.center),preview.pads.map(p=>p.center));
-    assert.deepEqual(items.beams,originalBeams);
+    assert.deepEqual(structuredClone(items.beams),originalBeams);
   }
   session.visibilityState='hidden';
   session.emit('visibilitychange');

@@ -1,6 +1,6 @@
-import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,liveWall} from './game.js';
+import {Relay,nameOf,goal,wallFor,aim,touching,step,xyz,point,sub,dot,unit,liveWall} from './game.js';
 import {makeRenderer} from './renderer.js';
-import {buildCourse,LaserAlarm} from './lasers.js';
+import {buildCourse,fitCourse,fitLiveEnd,LaserAlarm} from './lasers.js';
 
 const help='Look at a clear wall while aiming. If it stays invisible, check spatial data permissions in Quest Browser or update your room in Quest Space Setup.';
 const positionOf=pose=>pose && xyz(pose.transform.matrix);
@@ -19,6 +19,49 @@ function contactPoint(frame,source,space){
   return pose&&point(pose.transform.matrix,[0,0,-.045]);
 }
 const furnitureLabels=new Set(['table','desk','couch','sofa','chair','bed','storage','seat','bench']);
+const structureLabels=new Set(['','unknown','global','global_mesh','global-mesh','wall','wall_face','ceiling','floor']);
+function revised(previous,m,time){
+  return !previous||previous.time!==time||m.some((v,i)=>Math.abs(v-previous.m[i])>(i<12 ? .005 : .025));
+}
+// Keep the finite polygons seen during placement. A wall across the room
+// can leave detectedPlanes before the player finishes placing B.
+function readRoom(frame,space,observed){
+  const walls=[],furniture=[];
+  let changed=false;
+  let planes;
+  try{planes=frame.detectedPlanes}catch{}
+  for(const plane of planes||[]){
+    const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
+    if(!m)continue;
+    const label=(plane.semanticLabel||'').toLowerCase();
+    const wall=wallFor(plane,m);
+    if(wall)walls.push(wall);
+    else if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
+      furniture.push({plane,m});
+    }
+    const overhead=label==='ceiling'||((!label||label==='unknown')&&Math.abs(m[5])>.95&&m[13]>2.1);
+    if(!wall&&!overhead&&label!=='floor')continue;
+    if(plane.polygon.length<3)continue;
+    if(!revised(observed.get(plane),m,plane.lastChangedTime))continue;
+    changed=true;
+    observed.set(plane,{plane:{polygon:plane.polygon},m,normal:unit([m[4],m[5],m[6]]),time:plane.lastChangedTime});
+  }
+  return {walls,furniture,changed};
+}
+
+function readMeshes(frame,space,seen){
+  let changed=false;
+  try{
+    for(const mesh of frame.detectedMeshes||[]){
+      if(!structureLabels.has((mesh.semanticLabel||'').toLowerCase()))continue;
+      const m=frame.getPose(mesh.meshSpace,space)?.transform.matrix;
+      if(!m||!revised(seen.get(mesh),m,mesh.lastChangedTime)||!mesh.indices?.length||!mesh.vertices?.length)continue;
+      changed=true;
+      seen.set(mesh,{m,indices:mesh.indices,vertices:mesh.vertices,time:mesh.lastChangedTime});
+    }
+  }catch{} // Some sessions expose only planes or hit tests.
+  if(changed)return [...seen.values()];
+}
 function describe(err){
   if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
     return 'Allow spatial data for this site in Quest Browser and try again.';
@@ -39,12 +82,56 @@ export async function enterRoom({status,sound,finish}){
   let floorSpace,unbounded,alignStart=null;
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
+  const observed=new Map(),seenMeshes=new Map(),probesByEnd=new Map();
+  let nextCheck=0,previewAt=0;
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
-  let pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
+  let pauseStart=null,inside=false,course=null,eyeHeight=0;
   let noTarget=0;
   function stopRays(){
     for(const {handle} of hitTests.values())cancelHitTest(handle);
+    for(const {handle} of probesByEnd.values())cancelHitTest(handle);
     hitTests.clear();
+    probesByEnd.clear();
+  }
+  // While the preview is dim, ask for measurements along unresolved rays.
+  // No capture prompt or extra action is needed. A cancelled request may
+  // still resolve after reset or after the player has already armed A.
+  function measureOpenEnds(){
+    if(!session.requestHitTestSource||typeof XRRay==='undefined')return;
+    for(const ray of course.rays){
+      if(Number.isFinite(ray.limit))continue;
+      const [x,y,z]=ray.origin,[dx,dy,dz]=ray.dir;
+      const entry={handle:null};
+      probesByEnd.set(ray,entry);
+      try{
+        const offsetRay=new XRRay({x,y,z,w:1},{x:dx,y:dy,z:dz,w:0});
+        session.requestHitTestSource({space,offsetRay}).then(handle=>{
+          if(probesByEnd.get(ray)===entry)entry.handle=handle;
+          else cancelHitTest(handle);
+        }).catch(()=>probesByEnd.delete(ray));
+      }catch{probesByEnd.delete(ray)}
+    }
+  }
+  function refinePreview(frame,now){
+    if(now>=nextCheck){
+      nextCheck=now+300;
+      const {changed}=readRoom(frame,space,observed);
+      const meshes=readMeshes(frame,space,seenMeshes);
+      if(changed||meshes)fitCourse(course,[...observed.values()],meshes);
+    }
+    for(const [ray,{handle}] of probesByEnd){
+      if(!handle)continue;
+      if(!Number.isFinite(ray.limit)){
+        try{
+          for(const hit of frame.getHitTestResults(handle)){
+            if(fitLiveEnd(ray,hit.getPose(space)?.transform.matrix))break;
+          }
+          if(!Number.isFinite(ray.limit))continue;
+        }catch{} // Unsupported world-space ray. Leave this end open.
+      }
+      cancelHitTest(handle);
+      probesByEnd.delete(ray);
+    }
   }
   // Only subscribe during placement. Use the actual controller/pinch ray,
   // never a viewer ray for an object the player is pointing at.
@@ -86,8 +173,9 @@ export async function enterRoom({status,sound,finish}){
     session.end().then(onEnd,onEnd);
   };
   function reset(now){
+    stopRays();observed.clear();seenMeshes.clear();
     mounts=[];game.reset();alarm.clear();course=null;pending=[];held.clear();
-    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
+    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;
     flash=[-1e6,-1e6];sound('reset');
   }
   function originChanged(){
@@ -97,7 +185,7 @@ export async function enterRoom({status,sound,finish}){
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['unbounded','hit-test','plane-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking']
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -107,7 +195,7 @@ export async function enterRoom({status,sound,finish}){
     await gl.makeXRCompatible();
     if(!live)return;
     layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
-    session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
+    session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:100});
     // Request free movement only for this passthrough session. The headset
     // can decline it or interrupt tracking at any time.
     [unbounded,floorSpace]=await Promise.all([
@@ -182,23 +270,8 @@ export async function enterRoom({status,sound,finish}){
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
 
-      // Planes are placement inputs. Once chosen, keep the pads and course
-      // together even when the runtime drops a plane as the player moves.
       if(mounts.length<2){
-        const walls=[],furniture=[];
-        let planes;
-        try{planes=frame.detectedPlanes}catch{} // Optional on Quest.
-        for(const plane of planes||[]){
-          const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
-          if(!m)continue;
-          const label=plane.semanticLabel?.toLowerCase();
-          if(label==='ceiling' && m[13]>1.6)ceiling=m[13];
-          if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
-            furniture.push({plane,m});
-          }
-          const w=wallFor(plane,m);
-          if(w)walls.push(w);
-        }
+        const {walls,furniture}=readRoom(frame,space,observed);
         eyeHeight=Math.max(eyeHeight,head[1]);
         const letter=nameOf(mounts.length),first=mounts[0],choices=[];
         for(const source of sources){
@@ -227,13 +300,18 @@ export async function enterRoom({status,sound,finish}){
           mounts.push(hit);sound(letter);armedAt=now+500;
           if(mounts.length===2){
             stopRays();
-            course=buildCourse(mounts,walls,eyeHeight,ceiling,furniture);
+            const geometry=[...observed.values()];
+            course=buildCourse(mounts,geometry,eyeHeight,[],furniture,readMeshes(frame,space,seenMeshes));
+            measureOpenEnds();
+            previewAt=now;
+            nextCheck=now+300;
             items.beams=course.beams;
           }
           items.pads=[];inside=false;break;
         }
       }else{
         pending=[];
+        if(!game.count)refinePreview(frame,now);
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);
@@ -256,6 +334,7 @@ export async function enterRoom({status,sound,finish}){
           if(alarm.retry){alarm.rearm();accepted=true}
           else accepted=game.press(index,now);
           if(accepted){
+            if(game.count===1){stopRays();observed.clear();seenMeshes.clear()}
             sound(game.done?'win':nameOf(index));flash[index]=now;
             armedAt=now+(game.done?950:200);vibrate(sources,.35,60);
           }
@@ -279,7 +358,11 @@ export async function enterRoom({status,sound,finish}){
           const letter=nameOf(targetId);
           if(alarm.retry)tell('Alarm!  Return to '+letter,
             Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
-          else if(!game.count)tell('Touch A to arm the lasers',detail,'A');
+          else if(!game.count){
+            const found=course.rays.filter(ray=>Number.isFinite(ray.limit)).length;
+            const hint=found<10&&now-previewAt<4000?'Look at walls and ceiling':guide+'  ·  '+distance.toFixed(1)+' m';
+            tell('Touch A to arm the lasers',found+'/10 ends fitted  ·  '+hint,'A');
+          }
           else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
       }

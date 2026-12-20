@@ -1,3 +1,4 @@
+import {beamPath,lensDepth} from './lasers.js';
 // All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
 // Keep the camera layer transparent; the session owner manages clear and viewport.
 const vertex = `#version 300 es
@@ -8,11 +9,13 @@ uniform mat4 vp, model;
 uniform float press;
 uniform int kind;
 out vec3 p, aux;
+out float beamOpacity;
 flat out int part;
 void main(){
   p = position;
   aux = extra;
   part = int(surface);
+  beamOpacity = surface; // Ribbons use the material slot for a continuous fade.
   if(kind == 1 && part >= 5 && part <= 6) p.z -= .024 * press;
   gl_Position = vp * model * vec4(p,1.);
 }`;
@@ -21,6 +24,7 @@ const fragment = `#version 300 es
 precision highp float;
 precision highp int;
 in vec3 p, aux;
+in float beamOpacity;
 flat in int part;
 uniform int kind, state;
 uniform vec3 tint;
@@ -58,7 +62,8 @@ void main(){
     vec3 light = mix(vec3(1.,.82,.65), vec3(1.,1.,.97), max(heat,flow * flow));
     vec3 colour = mix(fire,light,core);
     float alpha = max(rim, halo * (.88 + .1 * flow + .8 * heat));
-    outColor = vec4(colour, min(alpha,1.) * (state == 1 ? 1. : .4));
+    float fade = smoothstep(0.,1.,beamOpacity);
+    outColor = vec4(colour, min(alpha,1.) * fade * (state == 1 ? 1. : .4));
     return;
   }
   if(kind == 5){
@@ -162,7 +167,7 @@ function emitterMesh() {
   return revolvedMesh([
     [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
     [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
-    [.013,.026,0], [.009,.028,2], [0,.028,3]
+    [.013,.026,0], [.009,lensDepth,2], [0,lensDepth,3]
   ],24);
 }
 
@@ -182,18 +187,16 @@ function revolvedMesh(profile,sides) {
   return result;
 }
 
-// A rigid frame whose +Z points from the emitter into the play area.
-// Choose a stable lateral axis for vertical beams as well as sloped ones.
-function emitterPose(m,a,b){
-  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
-  const length=Math.hypot(dx,dy,dz);
-  if(!(length>.06))return false;
-  const x=dx/length,y=dy/length,z=dz/length;
+// Seat the flat base against the surface even if the beam meets it obliquely.
+// An open end has no surface normal and therefore no fitting.
+function emitterPose(m,contact,normal){
+  if(!normal)return false;
+  const [x,y,z]=normal;
   const d=Math.hypot(x,z),u=d>0?z/d:1,v=d>0?-x/d:0;
   m[0]=u; m[1]=0; m[2]=v;
   m[4]=y*v; m[5]=z*u-x*v; m[6]=-y*u;
   m[8]=x; m[9]=y; m[10]=z;
-  m.set(a,12);
+  m.set(contact,12);
   return true;
 }
 
@@ -201,19 +204,27 @@ function emitterPose(m,a,b){
 // Only the direction of the transverse glow changes with the eye position.
 function beamMesh(beams,eye){
   const data=[];
-  for(const {from:a,to:b,heat=0} of beams){
+  for(const beam of beams){
+    const {fromNormal,toNormal,heat=0}=beam;
+    const {a,b,fade}=beam.path||beamPath(beam);
     const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],len=Math.hypot(x,y,z);
     if(!(len>.06))continue;
     const ex=eye[12]-a[0],ey=eye[13]-a[1],ez=eye[14]-a[2];
     const u=y*ez-z*ey,v=z*ex-x*ez,w=x*ey-y*ex;
     const size=Math.hypot(u,v,w);
     if(size<1e-7)continue; // Looking precisely down the beam at its end cap.
-    function vertex(end,r){
-      const t=end?1-.028/len:.028/len, k=r/size;
-      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,0);
+    function vertex(t,r,opacity){
+      const k=r/size;
+      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,opacity);
     }
-    vertex(0,-.062);vertex(1,-.062);vertex(1,.062);
-    vertex(1,.062);vertex(0,.062);vertex(0,-.062);
+    function strip(start,end,left,right){
+      vertex(start,-.062,left);vertex(end,-.062,right);vertex(end,.062,right);
+      vertex(end,.062,right);vertex(start,.062,left);vertex(start,-.062,left);
+    }
+    // Only unknown ends taper. Keep the central obstacle at full brightness.
+    if(!fromNormal)strip(0,fade,0,1);
+    strip(fromNormal?0:fade,toNormal?1:1-fade,1,1);
+    if(!toNormal)strip(1-fade,1,1,0);
   }
   return data;
 }
@@ -441,10 +452,10 @@ export function makeRenderer(gl) {
     if(beams.length){
       gl.uniform1i(uniforms.state,armed?1:0);
       gl.enable(gl.CULL_FACE);
-      for(const {from,to,heat=0} of beams){
+      for(const {from,to,fromNormal,toNormal,heat=0} of beams){
         gl.uniform1f(uniforms.press,heat);
-        if(emitterPose(capPose,from,to))render(emitter,5,capPose);
-        if(emitterPose(capPose,to,from))render(emitter,5,capPose);
+        if(emitterPose(capPose,from,fromNormal))render(emitter,5,capPose);
+        if(emitterPose(capPose,to,toNormal))render(emitter,5,capPose);
       }
       gl.disable(gl.CULL_FACE);
       // Draw translucent light after solid surfaces, before the HUD.

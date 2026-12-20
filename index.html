@@ -375,8 +375,7 @@ function checkPlacement(hit,first){
   else if(t<.55)hit.problem='Step back from the wall';
   return hit;
 }
-// Both mapped and live targets can be across a large room. Stay inside
-// the renderer's 35 m far plane and let the device determine sensing range.
+// Both mapped and live targets can be across a large room.
 const maxAimDistance=30;
 // A live hit yields a point and local +Y surface normal, without a room mesh.
 // Keep the point in the active floor space. A reference-space reset clears it.
@@ -420,31 +419,121 @@ function wallCount(walls){
 
 return {Relay,goal,nameOf,sub,step,dot,norm,unit,xyz,point,inversePoint,wallFor,sameWall,contains,aim,touching,wallCount,liveWall};
 })();
-const {buildCourse,LaserAlarm,distanceSquared} = (()=>{
+const {meshHit} = (()=>{
+// Cast a floor-space ray against indexed XR meshes. Rigid transforms keep
+// distances in metres, so all meshes can compete with the same plane hit.
+function meshHit(meshes,origin,dir,limit=Infinity){
+  let best=limit,nx,ny,nz;
+  for(const {m,vertices:v,indices} of meshes){
+    if(!m||!v||!indices)continue;
+    // Transform the ray once per mesh. Inverse rotation is the transpose.
+    const x=origin[0]-m[12],y=origin[1]-m[13],z=origin[2]-m[14];
+    const ox=x*m[0]+y*m[1]+z*m[2],oy=x*m[4]+y*m[5]+z*m[6],oz=x*m[8]+y*m[9]+z*m[10];
+    const dx=dir[0]*m[0]+dir[1]*m[1]+dir[2]*m[2];
+    const dy=dir[0]*m[4]+dir[1]*m[5]+dir[2]*m[6];
+    const dz=dir[0]*m[8]+dir[1]*m[9]+dir[2]*m[10];
+    // Two-sided Möller–Trumbore, without allocating per triangle.
+    for(let i=0;i+2<indices.length;i+=3){
+      const a=3*indices[i],b=3*indices[i+1],c=3*indices[i+2];
+      const ax=v[a],ay=v[a+1],az=v[a+2];
+      const bx=v[b]-ax,by=v[b+1]-ay,bz=v[b+2]-az;
+      const cx=v[c]-ax,cy=v[c+1]-ay,cz=v[c+2]-az;
+      const px=dy*cz-dz*cy,py=dz*cx-dx*cz,pz=dx*cy-dy*cx;
+      const det=bx*px+by*py+bz*pz;
+      if(Math.abs(det)<1e-10)continue;
+      const sx=ox-ax,sy=oy-ay,sz=oz-az;
+      const u=(sx*px+sy*py+sz*pz)/det;
+      if(u< -1e-7||u>1+1e-7)continue;
+      const qx=sy*bz-sz*by,qy=sz*bx-sx*bz,qz=sx*by-sy*bx;
+      const w=(dx*qx+dy*qy+dz*qz)/det;
+      if(w< -1e-7||u+w>1+1e-7)continue;
+      const t=(cx*qx+cy*qy+cz*qz)/det;
+      if(!(t>.005&&t<best))continue;
+      best=t;
+      // Orient the triangle normal toward the ray origin before rotating it.
+      const sign=det>0?1:-1;
+      const iX=(by*cz-bz*cy)*sign,iY=(bz*cx-bx*cz)*sign,iZ=(bx*cy-by*cx)*sign;
+      nx=m[0]*iX+m[4]*iY+m[8]*iZ;
+      ny=m[1]*iX+m[5]*iY+m[9]*iZ;
+      nz=m[2]*iX+m[6]*iY+m[10]*iZ;
+    }
+  }
+  if(best===limit)return null;
+  const length=Math.hypot(nx,ny,nz);
+  return {t:best,normal:[nx/length,ny/length,nz/length]};
+}
+
+return {meshHit};
+})();
+const {buildCourse,fitCourse,fitLiveEnd,beamPath,lensDepth,LaserAlarm,distanceSquared} = (()=>{
+
 
 
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const flat=p=>[p[0],0,p[2]];
 const up=[0,1,0];
 
-// Clip each independent tripwire in both directions. Prefer finite XR polygons,
-// using a local tangent for a wall known only through a live surface hit.
-function edge(origin,dir,surfaces,ceiling){
-  let reach=2.3;
-  if(dir[1]>.0001)reach=Math.min(reach,(ceiling-origin[1])/dir[1]);
-  if(dir[1]<-.0001)reach=Math.min(reach,-origin[1]/dir[1]);
+// Each half of a tripwire is a ray. Only a hit inside a reported polygon
+// counts, even for ceilings: a room can have several levels or a pitched roof.
+function planeHit(origin,dir,surfaces,limit=Infinity){
+  let hit=null;
   for(const w of surfaces){
     const d=dot(dir,w.normal);
     if(Math.abs(d)<1e-5)continue;
-    const t=dot(sub(w.center,origin),w.normal)/d;
-    if(t<=.005 || t>=reach)continue;
+    const t=dot(sub(w.center||xyz(w.m),origin),w.normal)/d;
+    if(!(t>.005&&t<limit))continue;
     if(w.m){
       const p=inversePoint(w.m,step(origin,dir,t));
       if(!contains(w.plane.polygon,p[0],p[2]))continue;
     }
-    reach=t;
+    limit=t;
+    hit={t,normal:d>0?w.normal.map(v=>-v):w.normal};
   }
-  return step(origin,dir,Math.max(0,reach-.018));
+  return hit;
+}
+
+// Use the same lens centres for drawing and collision. The dim outer tips
+// on unmeasured ends are cosmetic and cannot set off the alarm.
+const lensDepth=.028;
+function beamPath({from,to,fromNormal,toNormal}){
+  const a=fromNormal?step(from,fromNormal,lensDepth):from;
+  const b=toNormal?step(to,toNormal,lensDepth):to;
+  const axis=sub(b,a),fade=Math.min(1.5/norm(axis),1/3);
+  return {a,b,fade,start:fromNormal?a:step(a,axis,fade*.5),end:toNormal?b:step(b,axis,-fade*.5)};
+}
+
+function contact(ray,t,normal){
+  const {beam,key,origin,dir}=ray;
+  beam[key]=step(origin,dir,t);
+  beam[key+'Normal']=normal;
+  ray.limit=normal?t:Infinity;
+  if(beam.to)beam.path=beamPath(beam);
+}
+
+// Recast against the full set of observed planes so that a revised ceiling
+// can move farther away as well as closer. Reuse expensive mesh results
+// until the room mesh itself changes.
+function fitCourse(course,surfaces,meshes){
+  for(const ray of course.rays){
+    const {origin,dir}=ray;
+    if(meshes)ray.mesh=meshHit(meshes,origin,dir);
+    let hit=planeHit(origin,dir,surfaces,ray.mesh?.t)||ray.mesh;
+    if(ray.live&&(!hit||ray.live.t<hit.t))hit=ray.live;
+    if(hit)contact(ray,hit.t,hit.normal);
+    else contact(ray,ray.fallback.t,ray.fallback.normal);
+  }
+}
+
+// A live hit must agree with the requested world ray. Reject stale poses,
+// viewer-relative results and near-parallel normals.
+function fitLiveEnd(ray,m){
+  if(!m)return false;
+  const delta=sub(xyz(m),ray.origin),t=dot(delta,ray.dir);
+  const n=unit([m[4],m[5],m[6]]),d=dot(n,ray.dir);
+  if(!(t>.05&&t<ray.limit&&Math.abs(d)>.04&&norm(step(delta,ray.dir,-t))<.05))return false;
+  ray.live={t,normal:d>0?n.map(v=>-v):n};
+  contact(ray,t,ray.live.normal);
+  return true;
 }
 
 // Treat horizontal surfaces such as a tabletop or couch seat as approximate
@@ -463,14 +552,13 @@ function crowded(p,q,furniture){
   });
 }
 
-function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
+function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[]){
   const [a,b]=mounts;
   const h=clamp(eyeHeight,1.0,2.1);
-  ceiling=Math.max(ceiling,h+.13);
-  const surfaces=walls.map(w=>({...w,center:xyz(w.m)}));
-  for(const mount of mounts){
-    if(!mount.plane||!walls.some(w=>w.plane===mount.plane))surfaces.push(mount);
-  }
+  const surfaces=walls.concat(typeof room==='number'?{normal:up,center:[0,room,0]}:room);
+  // A button placed by hit test gives us a tangent, not the extent of the
+  // wall. It can help estimate clearance but cannot prove a mount exists.
+  const tangents=mounts.filter(m=>!m.plane);
   // Move the traversal line into the room even for perpendicular walls.
   const d=norm(flat(sub(b.center,a.center)));
   const inset=Math.min(.60,d*.24);
@@ -480,21 +568,31 @@ function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   const across=[-forward[2],0,forward[0]];
   const mid=step(start,travel,.5);
   const spread=Math.max(.08,Math.min(length*.32,length*.50-.26));
-  const beams=[];
+  const beams=[],rays=[];
+  const openRange=Math.hypot(4,d*.5);
   const anchor=(station,height)=>step(step(mid,forward,station*spread),up,height);
-  const span=(p,dir)=>[edge(p,dir.map(v=>-v),surfaces,ceiling),edge(p,dir,surfaces,ceiling)];
   function wire(station,y,direction){
-    const [from,to]=span(anchor(station,y),unit(direction));
-    beams.push({from,to,heat:0});
+    const origin=anchor(station,y),axis=unit(direction),beam={heat:0};
+    for(const key of ['from','to']){
+      const dir=key==='from'?axis.map(v=>-v):axis;
+      const tangent=planeHit(origin,dir,tangents)?.t??Infinity;
+      // Floor tracking supplies ground level even without a room map.
+      // An open end fades out, without capping any actual intersections.
+      const floor=dir[1]<-.0001?-origin[1]/dir[1]:Infinity;
+      const fallback=floor<tangent?{t:floor,normal:up}:{t:Math.min(tangent,openRange),normal:null};
+      rays.push({origin,dir,beam,key,fallback});
+    }
+    beams.push(beam);
   }
   // The two slanted gates favor opposite shoulders. In a compact room, or
   // against a side wall, keep the openings on the roomier side instead.
   function roomAt(station){
     const p=anchor(station,h-.18);
-    return span(p,across).map((q,i)=>{
-      const width=norm(sub(p,q));
+    return [-1,1].map(sign=>{
+      const dir=across.map(v=>v*sign);
+      const width=planeHit(p,dir,walls)?.t??planeHit(p,dir,tangents)?.t??openRange;
       if(!furniture.length)return width;
-      const side=i===0?-.44:.44;
+      const side=sign*.44;
       const enter=step(p,across,side);
       const leave=step(anchor(station*.73,h-.18),across,side);
       return crowded(enter,leave,furniture)?0:width;
@@ -516,7 +614,9 @@ function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   wire(0,h-dip,across);
   wire(.73,h-.105,step(across,up,last*.83));
   wire(1,h-.18,step(up,across,last*.09));
-  return {beams,mid,forward,across,spread,height:h};
+  const course={beams,rays,mid,forward,across,spread,height:h};
+  fitCourse(course,surfaces,meshes);
+  return course;
 }
 
 // Closest points on two finite segments, including parallel and zero-length
@@ -550,8 +650,8 @@ class LaserAlarm {
       const start=prev && norm(sub(prev,p))<.85?prev:p;
       current.set(id,p);
       for(let i=0;i<beams.length;i++){
-        const {from,to}=beams[i];
-        if(distanceSquared(start,p,from,to)>(radius+.007)**2)continue;
+        const {from,to,path}=beams[i];
+        if(distanceSquared(start,p,path?.start??from,path?.end??to)>(radius+.007)**2)continue;
         this.strikes++;this.retry=true;this.lastHit=i;this.at=now;
         this.forget();return true;
       }
@@ -560,9 +660,10 @@ class LaserAlarm {
   }
 }
 
-return {buildCourse,LaserAlarm,distanceSquared};
+return {buildCourse,fitCourse,fitLiveEnd,beamPath,lensDepth,LaserAlarm,distanceSquared};
 })();
 const {makeRenderer} = (()=>{
+
 // All geometry is in metres. WebXR supplies each eye's projection and inverse pose.
 // Keep the camera layer transparent; the session owner manages clear and viewport.
 const vertex = `#version 300 es
@@ -573,11 +674,13 @@ uniform mat4 vp, model;
 uniform float press;
 uniform int kind;
 out vec3 p, aux;
+out float beamOpacity;
 flat out int part;
 void main(){
   p = position;
   aux = extra;
   part = int(surface);
+  beamOpacity = surface; // Ribbons use the material slot for a continuous fade.
   if(kind == 1 && part >= 5 && part <= 6) p.z -= .024 * press;
   gl_Position = vp * model * vec4(p,1.);
 }`;
@@ -586,6 +689,7 @@ const fragment = `#version 300 es
 precision highp float;
 precision highp int;
 in vec3 p, aux;
+in float beamOpacity;
 flat in int part;
 uniform int kind, state;
 uniform vec3 tint;
@@ -623,7 +727,8 @@ void main(){
     vec3 light = mix(vec3(1.,.82,.65), vec3(1.,1.,.97), max(heat,flow * flow));
     vec3 colour = mix(fire,light,core);
     float alpha = max(rim, halo * (.88 + .1 * flow + .8 * heat));
-    outColor = vec4(colour, min(alpha,1.) * (state == 1 ? 1. : .4));
+    float fade = smoothstep(0.,1.,beamOpacity);
+    outColor = vec4(colour, min(alpha,1.) * fade * (state == 1 ? 1. : .4));
     return;
   }
   if(kind == 5){
@@ -727,7 +832,7 @@ function emitterMesh() {
   return revolvedMesh([
     [.034,0], [.041,.005,0], [.041,.014,0], [.037,.018,1],
     [.033,.018,0], [.028,.019,2], [.024,.019,0], [.019,.026,1],
-    [.013,.026,0], [.009,.028,2], [0,.028,3]
+    [.013,.026,0], [.009,lensDepth,2], [0,lensDepth,3]
   ],24);
 }
 
@@ -747,18 +852,16 @@ function revolvedMesh(profile,sides) {
   return result;
 }
 
-// A rigid frame whose +Z points from the emitter into the play area.
-// Choose a stable lateral axis for vertical beams as well as sloped ones.
-function emitterPose(m,a,b){
-  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
-  const length=Math.hypot(dx,dy,dz);
-  if(!(length>.06))return false;
-  const x=dx/length,y=dy/length,z=dz/length;
+// Seat the flat base against the surface even if the beam meets it obliquely.
+// An open end has no surface normal and therefore no fitting.
+function emitterPose(m,contact,normal){
+  if(!normal)return false;
+  const [x,y,z]=normal;
   const d=Math.hypot(x,z),u=d>0?z/d:1,v=d>0?-x/d:0;
   m[0]=u; m[1]=0; m[2]=v;
   m[4]=y*v; m[5]=z*u-x*v; m[6]=-y*u;
   m[8]=x; m[9]=y; m[10]=z;
-  m.set(a,12);
+  m.set(contact,12);
   return true;
 }
 
@@ -766,19 +869,27 @@ function emitterPose(m,a,b){
 // Only the direction of the transverse glow changes with the eye position.
 function beamMesh(beams,eye){
   const data=[];
-  for(const {from:a,to:b,heat=0} of beams){
+  for(const beam of beams){
+    const {fromNormal,toNormal,heat=0}=beam;
+    const {a,b,fade}=beam.path||beamPath(beam);
     const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],len=Math.hypot(x,y,z);
     if(!(len>.06))continue;
     const ex=eye[12]-a[0],ey=eye[13]-a[1],ez=eye[14]-a[2];
     const u=y*ez-z*ey,v=z*ex-x*ez,w=x*ey-y*ex;
     const size=Math.hypot(u,v,w);
     if(size<1e-7)continue; // Looking precisely down the beam at its end cap.
-    function vertex(end,r){
-      const t=end?1-.028/len:.028/len, k=r/size;
-      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,0);
+    function vertex(t,r,opacity){
+      const k=r/size;
+      data.push(a[0]+t*x+k*u,a[1]+t*y+k*v,a[2]+t*z+k*w,r,t*len,heat,opacity);
     }
-    vertex(0,-.062);vertex(1,-.062);vertex(1,.062);
-    vertex(1,.062);vertex(0,.062);vertex(0,-.062);
+    function strip(start,end,left,right){
+      vertex(start,-.062,left);vertex(end,-.062,right);vertex(end,.062,right);
+      vertex(end,.062,right);vertex(start,.062,left);vertex(start,-.062,left);
+    }
+    // Only unknown ends taper. Keep the central obstacle at full brightness.
+    if(!fromNormal)strip(0,fade,0,1);
+    strip(fromNormal?0:fade,toNormal?1:1-fade,1,1);
+    if(!toNormal)strip(1-fade,1,1,0);
   }
   return data;
 }
@@ -1006,10 +1117,10 @@ function makeRenderer(gl) {
     if(beams.length){
       gl.uniform1i(uniforms.state,armed?1:0);
       gl.enable(gl.CULL_FACE);
-      for(const {from,to,heat=0} of beams){
+      for(const {from,to,fromNormal,toNormal,heat=0} of beams){
         gl.uniform1f(uniforms.press,heat);
-        if(emitterPose(capPose,from,to))render(emitter,5,capPose);
-        if(emitterPose(capPose,to,from))render(emitter,5,capPose);
+        if(emitterPose(capPose,from,fromNormal))render(emitter,5,capPose);
+        if(emitterPose(capPose,to,toNormal))render(emitter,5,capPose);
       }
       gl.disable(gl.CULL_FACE);
       // Draw translucent light after solid surfaces, before the HUD.
@@ -1066,6 +1177,49 @@ function contactPoint(frame,source,space){
   return pose&&point(pose.transform.matrix,[0,0,-.045]);
 }
 const furnitureLabels=new Set(['table','desk','couch','sofa','chair','bed','storage','seat','bench']);
+const structureLabels=new Set(['','unknown','global','global_mesh','global-mesh','wall','wall_face','ceiling','floor']);
+function revised(previous,m,time){
+  return !previous||previous.time!==time||m.some((v,i)=>Math.abs(v-previous.m[i])>(i<12 ? .005 : .025));
+}
+// Keep the finite polygons seen during placement. A wall across the room
+// can leave detectedPlanes before the player finishes placing B.
+function readRoom(frame,space,observed){
+  const walls=[],furniture=[];
+  let changed=false;
+  let planes;
+  try{planes=frame.detectedPlanes}catch{}
+  for(const plane of planes||[]){
+    const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
+    if(!m)continue;
+    const label=(plane.semanticLabel||'').toLowerCase();
+    const wall=wallFor(plane,m);
+    if(wall)walls.push(wall);
+    else if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
+      furniture.push({plane,m});
+    }
+    const overhead=label==='ceiling'||((!label||label==='unknown')&&Math.abs(m[5])>.95&&m[13]>2.1);
+    if(!wall&&!overhead&&label!=='floor')continue;
+    if(plane.polygon.length<3)continue;
+    if(!revised(observed.get(plane),m,plane.lastChangedTime))continue;
+    changed=true;
+    observed.set(plane,{plane:{polygon:plane.polygon},m,normal:unit([m[4],m[5],m[6]]),time:plane.lastChangedTime});
+  }
+  return {walls,furniture,changed};
+}
+
+function readMeshes(frame,space,seen){
+  let changed=false;
+  try{
+    for(const mesh of frame.detectedMeshes||[]){
+      if(!structureLabels.has((mesh.semanticLabel||'').toLowerCase()))continue;
+      const m=frame.getPose(mesh.meshSpace,space)?.transform.matrix;
+      if(!m||!revised(seen.get(mesh),m,mesh.lastChangedTime)||!mesh.indices?.length||!mesh.vertices?.length)continue;
+      changed=true;
+      seen.set(mesh,{m,indices:mesh.indices,vertices:mesh.vertices,time:mesh.lastChangedTime});
+    }
+  }catch{} // Some sessions expose only planes or hit tests.
+  if(changed)return [...seen.values()];
+}
 function describe(err){
   if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
     return 'Allow spatial data for this site in Quest Browser and try again.';
@@ -1086,12 +1240,56 @@ async function enterRoom({status,sound,finish}){
   let floorSpace,unbounded,alignStart=null;
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
+  const observed=new Map(),seenMeshes=new Map(),probesByEnd=new Map();
+  let nextCheck=0,previewAt=0;
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
-  let pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
+  let pauseStart=null,inside=false,course=null,eyeHeight=0;
   let noTarget=0;
   function stopRays(){
     for(const {handle} of hitTests.values())cancelHitTest(handle);
+    for(const {handle} of probesByEnd.values())cancelHitTest(handle);
     hitTests.clear();
+    probesByEnd.clear();
+  }
+  // While the preview is dim, ask for measurements along unresolved rays.
+  // No capture prompt or extra action is needed. A cancelled request may
+  // still resolve after reset or after the player has already armed A.
+  function measureOpenEnds(){
+    if(!session.requestHitTestSource||typeof XRRay==='undefined')return;
+    for(const ray of course.rays){
+      if(Number.isFinite(ray.limit))continue;
+      const [x,y,z]=ray.origin,[dx,dy,dz]=ray.dir;
+      const entry={handle:null};
+      probesByEnd.set(ray,entry);
+      try{
+        const offsetRay=new XRRay({x,y,z,w:1},{x:dx,y:dy,z:dz,w:0});
+        session.requestHitTestSource({space,offsetRay}).then(handle=>{
+          if(probesByEnd.get(ray)===entry)entry.handle=handle;
+          else cancelHitTest(handle);
+        }).catch(()=>probesByEnd.delete(ray));
+      }catch{probesByEnd.delete(ray)}
+    }
+  }
+  function refinePreview(frame,now){
+    if(now>=nextCheck){
+      nextCheck=now+300;
+      const {changed}=readRoom(frame,space,observed);
+      const meshes=readMeshes(frame,space,seenMeshes);
+      if(changed||meshes)fitCourse(course,[...observed.values()],meshes);
+    }
+    for(const [ray,{handle}] of probesByEnd){
+      if(!handle)continue;
+      if(!Number.isFinite(ray.limit)){
+        try{
+          for(const hit of frame.getHitTestResults(handle)){
+            if(fitLiveEnd(ray,hit.getPose(space)?.transform.matrix))break;
+          }
+          if(!Number.isFinite(ray.limit))continue;
+        }catch{} // Unsupported world-space ray. Leave this end open.
+      }
+      cancelHitTest(handle);
+      probesByEnd.delete(ray);
+    }
   }
   // Only subscribe during placement. Use the actual controller/pinch ray,
   // never a viewer ray for an object the player is pointing at.
@@ -1133,8 +1331,9 @@ async function enterRoom({status,sound,finish}){
     session.end().then(onEnd,onEnd);
   };
   function reset(now){
+    stopRays();observed.clear();seenMeshes.clear();
     mounts=[];game.reset();alarm.clear();course=null;pending=[];held.clear();
-    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
+    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;
     flash=[-1e6,-1e6];sound('reset');
   }
   function originChanged(){
@@ -1144,7 +1343,7 @@ async function enterRoom({status,sound,finish}){
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['unbounded','hit-test','plane-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','mesh-detection','hand-tracking']
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -1154,7 +1353,7 @@ async function enterRoom({status,sound,finish}){
     await gl.makeXRCompatible();
     if(!live)return;
     layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
-    session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
+    session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:100});
     // Request free movement only for this passthrough session. The headset
     // can decline it or interrupt tracking at any time.
     [unbounded,floorSpace]=await Promise.all([
@@ -1229,23 +1428,8 @@ async function enterRoom({status,sound,finish}){
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
 
-      // Planes are placement inputs. Once chosen, keep the pads and course
-      // together even when the runtime drops a plane as the player moves.
       if(mounts.length<2){
-        const walls=[],furniture=[];
-        let planes;
-        try{planes=frame.detectedPlanes}catch{} // Optional on Quest.
-        for(const plane of planes||[]){
-          const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
-          if(!m)continue;
-          const label=plane.semanticLabel?.toLowerCase();
-          if(label==='ceiling' && m[13]>1.6)ceiling=m[13];
-          if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
-            furniture.push({plane,m});
-          }
-          const w=wallFor(plane,m);
-          if(w)walls.push(w);
-        }
+        const {walls,furniture}=readRoom(frame,space,observed);
         eyeHeight=Math.max(eyeHeight,head[1]);
         const letter=nameOf(mounts.length),first=mounts[0],choices=[];
         for(const source of sources){
@@ -1274,13 +1458,18 @@ async function enterRoom({status,sound,finish}){
           mounts.push(hit);sound(letter);armedAt=now+500;
           if(mounts.length===2){
             stopRays();
-            course=buildCourse(mounts,walls,eyeHeight,ceiling,furniture);
+            const geometry=[...observed.values()];
+            course=buildCourse(mounts,geometry,eyeHeight,[],furniture,readMeshes(frame,space,seenMeshes));
+            measureOpenEnds();
+            previewAt=now;
+            nextCheck=now+300;
             items.beams=course.beams;
           }
           items.pads=[];inside=false;break;
         }
       }else{
         pending=[];
+        if(!game.count)refinePreview(frame,now);
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);
@@ -1303,6 +1492,7 @@ async function enterRoom({status,sound,finish}){
           if(alarm.retry){alarm.rearm();accepted=true}
           else accepted=game.press(index,now);
           if(accepted){
+            if(game.count===1){stopRays();observed.clear();seenMeshes.clear()}
             sound(game.done?'win':nameOf(index));flash[index]=now;
             armedAt=now+(game.done?950:200);vibrate(sources,.35,60);
           }
@@ -1326,7 +1516,11 @@ async function enterRoom({status,sound,finish}){
           const letter=nameOf(targetId);
           if(alarm.retry)tell('Alarm!  Return to '+letter,
             Math.abs(angle)>.59?guide+'  ·  Lasers off until you touch '+letter+'.':'Lasers off  ·  Touch '+letter+' to retry this crossing.','hit');
-          else if(!game.count)tell('Touch A to arm the lasers',detail,'A');
+          else if(!game.count){
+            const found=course.rays.filter(ray=>Number.isFinite(ray.limit)).length;
+            const hint=found<10&&now-previewAt<4000?'Look at walls and ceiling':guide+'  ·  '+distance.toFixed(1)+' m';
+            tell('Touch A to arm the lasers',found+'/10 ends fitted  ·  '+hint,'A');
+          }
           else tell('Touch '+letter+'   ·   '+game.count+' / '+goal,detail,letter);
         }
       }
@@ -1428,7 +1622,7 @@ function instructions(){
     dialog('How to play',[
       '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Unbounded lets you use the whole room. Local floor means Quest may limit your range.',
       '2. Stand upright. Point at a wall and pinch or press the trigger to place A. Place B on another wall at least 1.5 m away.',
-      '3. Check your route around furniture and stay away from stairs. Touch the floating A to arm the lasers. Duck and sidestep to B.',
+      '3. Look toward the walls and ceiling to fit the laser ends. Check your route around furniture and stairs. Touch A to lock the layout and arm the lasers.',
       '4. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');

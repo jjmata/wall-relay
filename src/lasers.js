@@ -1,27 +1,71 @@
 import {sub,step,dot,unit,norm,xyz,contains,inversePoint} from './game.js';
+import {meshHit} from './mesh.js';
 
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const flat=p=>[p[0],0,p[2]];
 const up=[0,1,0];
 
-// Clip each independent tripwire in both directions. Prefer finite XR polygons,
-// using a local tangent for a wall known only through a live surface hit.
-function edge(origin,dir,surfaces,ceiling){
-  let reach=2.3;
-  if(dir[1]>.0001)reach=Math.min(reach,(ceiling-origin[1])/dir[1]);
-  if(dir[1]<-.0001)reach=Math.min(reach,-origin[1]/dir[1]);
+// Each half of a tripwire is a ray. Only a hit inside a reported polygon
+// counts, even for ceilings: a room can have several levels or a pitched roof.
+function planeHit(origin,dir,surfaces,limit=Infinity){
+  let hit=null;
   for(const w of surfaces){
     const d=dot(dir,w.normal);
     if(Math.abs(d)<1e-5)continue;
-    const t=dot(sub(w.center,origin),w.normal)/d;
-    if(t<=.005 || t>=reach)continue;
+    const t=dot(sub(w.center||xyz(w.m),origin),w.normal)/d;
+    if(!(t>.005&&t<limit))continue;
     if(w.m){
       const p=inversePoint(w.m,step(origin,dir,t));
       if(!contains(w.plane.polygon,p[0],p[2]))continue;
     }
-    reach=t;
+    limit=t;
+    hit={t,normal:d>0?w.normal.map(v=>-v):w.normal};
   }
-  return step(origin,dir,Math.max(0,reach-.018));
+  return hit;
+}
+
+// Use the same lens centres for drawing and collision. The dim outer tips
+// on unmeasured ends are cosmetic and cannot set off the alarm.
+export const lensDepth=.028;
+export function beamPath({from,to,fromNormal,toNormal}){
+  const a=fromNormal?step(from,fromNormal,lensDepth):from;
+  const b=toNormal?step(to,toNormal,lensDepth):to;
+  const axis=sub(b,a),fade=Math.min(1.5/norm(axis),1/3);
+  return {a,b,fade,start:fromNormal?a:step(a,axis,fade*.5),end:toNormal?b:step(b,axis,-fade*.5)};
+}
+
+function contact(ray,t,normal){
+  const {beam,key,origin,dir}=ray;
+  beam[key]=step(origin,dir,t);
+  beam[key+'Normal']=normal;
+  ray.limit=normal?t:Infinity;
+  if(beam.to)beam.path=beamPath(beam);
+}
+
+// Recast against the full set of observed planes so that a revised ceiling
+// can move farther away as well as closer. Reuse expensive mesh results
+// until the room mesh itself changes.
+export function fitCourse(course,surfaces,meshes){
+  for(const ray of course.rays){
+    const {origin,dir}=ray;
+    if(meshes)ray.mesh=meshHit(meshes,origin,dir);
+    let hit=planeHit(origin,dir,surfaces,ray.mesh?.t)||ray.mesh;
+    if(ray.live&&(!hit||ray.live.t<hit.t))hit=ray.live;
+    if(hit)contact(ray,hit.t,hit.normal);
+    else contact(ray,ray.fallback.t,ray.fallback.normal);
+  }
+}
+
+// A live hit must agree with the requested world ray. Reject stale poses,
+// viewer-relative results and near-parallel normals.
+export function fitLiveEnd(ray,m){
+  if(!m)return false;
+  const delta=sub(xyz(m),ray.origin),t=dot(delta,ray.dir);
+  const n=unit([m[4],m[5],m[6]]),d=dot(n,ray.dir);
+  if(!(t>.05&&t<ray.limit&&Math.abs(d)>.04&&norm(step(delta,ray.dir,-t))<.05))return false;
+  ray.live={t,normal:d>0?n.map(v=>-v):n};
+  contact(ray,t,ray.live.normal);
+  return true;
 }
 
 // Treat horizontal surfaces such as a tabletop or couch seat as approximate
@@ -40,14 +84,13 @@ function crowded(p,q,furniture){
   });
 }
 
-export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
+export function buildCourse(mounts,walls,eyeHeight,room=[],furniture=[],meshes=[]){
   const [a,b]=mounts;
   const h=clamp(eyeHeight,1.0,2.1);
-  ceiling=Math.max(ceiling,h+.13);
-  const surfaces=walls.map(w=>({...w,center:xyz(w.m)}));
-  for(const mount of mounts){
-    if(!mount.plane||!walls.some(w=>w.plane===mount.plane))surfaces.push(mount);
-  }
+  const surfaces=walls.concat(typeof room==='number'?{normal:up,center:[0,room,0]}:room);
+  // A button placed by hit test gives us a tangent, not the extent of the
+  // wall. It can help estimate clearance but cannot prove a mount exists.
+  const tangents=mounts.filter(m=>!m.plane);
   // Move the traversal line into the room even for perpendicular walls.
   const d=norm(flat(sub(b.center,a.center)));
   const inset=Math.min(.60,d*.24);
@@ -57,21 +100,31 @@ export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   const across=[-forward[2],0,forward[0]];
   const mid=step(start,travel,.5);
   const spread=Math.max(.08,Math.min(length*.32,length*.50-.26));
-  const beams=[];
+  const beams=[],rays=[];
+  const openRange=Math.hypot(4,d*.5);
   const anchor=(station,height)=>step(step(mid,forward,station*spread),up,height);
-  const span=(p,dir)=>[edge(p,dir.map(v=>-v),surfaces,ceiling),edge(p,dir,surfaces,ceiling)];
   function wire(station,y,direction){
-    const [from,to]=span(anchor(station,y),unit(direction));
-    beams.push({from,to,heat:0});
+    const origin=anchor(station,y),axis=unit(direction),beam={heat:0};
+    for(const key of ['from','to']){
+      const dir=key==='from'?axis.map(v=>-v):axis;
+      const tangent=planeHit(origin,dir,tangents)?.t??Infinity;
+      // Floor tracking supplies ground level even without a room map.
+      // An open end fades out, without capping any actual intersections.
+      const floor=dir[1]<-.0001?-origin[1]/dir[1]:Infinity;
+      const fallback=floor<tangent?{t:floor,normal:up}:{t:Math.min(tangent,openRange),normal:null};
+      rays.push({origin,dir,beam,key,fallback});
+    }
+    beams.push(beam);
   }
   // The two slanted gates favor opposite shoulders. In a compact room, or
   // against a side wall, keep the openings on the roomier side instead.
   function roomAt(station){
     const p=anchor(station,h-.18);
-    return span(p,across).map((q,i)=>{
-      const width=norm(sub(p,q));
+    return [-1,1].map(sign=>{
+      const dir=across.map(v=>v*sign);
+      const width=planeHit(p,dir,walls)?.t??planeHit(p,dir,tangents)?.t??openRange;
       if(!furniture.length)return width;
-      const side=i===0?-.44:.44;
+      const side=sign*.44;
       const enter=step(p,across,side);
       const leave=step(anchor(station*.73,h-.18),across,side);
       return crowded(enter,leave,furniture)?0:width;
@@ -93,7 +146,9 @@ export function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   wire(0,h-dip,across);
   wire(.73,h-.105,step(across,up,last*.83));
   wire(1,h-.18,step(up,across,last*.09));
-  return {beams,mid,forward,across,spread,height:h};
+  const course={beams,rays,mid,forward,across,spread,height:h};
+  fitCourse(course,surfaces,meshes);
+  return course;
 }
 
 // Closest points on two finite segments, including parallel and zero-length
@@ -127,8 +182,8 @@ export class LaserAlarm {
       const start=prev && norm(sub(prev,p))<.85?prev:p;
       current.set(id,p);
       for(let i=0;i<beams.length;i++){
-        const {from,to}=beams[i];
-        if(distanceSquared(start,p,from,to)>(radius+.007)**2)continue;
+        const {from,to,path}=beams[i];
+        if(distanceSquared(start,p,path?.start??from,path?.end??to)>(radius+.007)**2)continue;
         this.strikes++;this.retry=true;this.lastHit=i;this.at=now;
         this.forget();return true;
       }
