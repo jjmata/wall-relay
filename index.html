@@ -335,7 +335,9 @@ function inversePoint(m,p){
 }
 function wallFor(plane,m){
   const label=(plane.semanticLabel||'').toLowerCase();
-  if(!m || (label && !['wall','wall_face','invisible_wall_face','unknown','other'].includes(label)) || plane.orientation==='horizontal'||Math.abs(m[5])>.14 || plane.polygon.length<3)return null;
+  // Quest can close an open-plan room with an invisible wall. Only physical
+  // walls should catch the pointer or terminate a laser.
+  if(!m || (label && !['wall','wall_face','unknown','other'].includes(label)) || plane.orientation==='horizontal'||Math.abs(m[5])>.14 || plane.polygon.length<3)return null;
   const points=Array.from(plane.polygon,p=>point(m,[p.x,0,p.z]));
   const ys=points.map(p=>p[1]);
   const height=Math.max(...ys)-Math.min(...ys);
@@ -373,13 +375,16 @@ function checkPlacement(hit,first){
   else if(t<.55)hit.problem='Step back from the wall';
   return hit;
 }
+// Both mapped and live targets can be across a large room. Stay inside
+// the renderer's 35 m far plane and let the device determine sensing range.
+const maxAimDistance=30;
 // A live hit yields a point and local +Y surface normal, without a room mesh.
 // Keep the point in the active floor space. A reference-space reset clears it.
 function liveWall(m,origin,dir,first=null){
   if(!m||Math.abs(m[5])>.21)return;
   const center=xyz(m),delta=sub(center,origin),t=norm(delta);
   const normal=unit([m[4],0,m[6]]);
-  if(!Number.isFinite(t)||t>8||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
+  if(!Number.isFinite(t)||t>maxAimDistance||t<.01||dot(dir,delta)<.975*t||Math.abs(dot(normal,dir))<.18)return;
   const sign=dot(normal,dir)>0?-1:1;
   return checkPlacement({center,normal:normal.map(v=>v*sign),t,problem:''},first);
 }
@@ -390,7 +395,7 @@ function aim(walls,origin,dir,first=null){
     const d=dot(normal,dir);
     if(Math.abs(d)<.03)continue;
     const t=dot(normal,sub(xyz(m),origin))/d;
-    if(t<=0 || t>10 || (hit&&t>=hit.t))continue;
+    if(t<=0 || t>maxAimDistance || (hit&&t>=hit.t))continue;
     const center=step(origin,dir,t),local=inversePoint(m,center);
     if(!contains(plane.polygon,local[0],local[2]))continue;
     const sign=d>0?-1:1;
@@ -442,12 +447,30 @@ function edge(origin,dir,surfaces,ceiling){
   return step(origin,dir,Math.max(0,reach-.018));
 }
 
-function buildCourse(mounts,walls,eyeHeight,ceiling=2.6){
+// Treat horizontal surfaces such as a tabletop or couch seat as approximate
+// footprints. Probe the whole sidestep past each pair of wires, with room
+// for shoulders. This only affects which way the slanted wires lean.
+function crowded(p,q,furniture){
+  return furniture.some(({plane,m})=>{
+    const local=v=>flat(inversePoint(m,[v[0],m[13],v[2]]));
+    const a=local(p),b=local(q),poly=plane.polygon;
+    if(contains(poly,a[0],a[2]))return true;
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+      const c=poly[j],d=poly[i];
+      if(distanceSquared(a,b,[c.x,0,c.z],[d.x,0,d.z])<.24**2)return true;
+    }
+    return false;
+  });
+}
+
+function buildCourse(mounts,walls,eyeHeight,ceiling=2.6,furniture=[]){
   const [a,b]=mounts;
   const h=clamp(eyeHeight,1.0,2.1);
   ceiling=Math.max(ceiling,h+.13);
   const surfaces=walls.map(w=>({...w,center:xyz(w.m)}));
-  for(const mount of mounts)if(!mount.plane)surfaces.push(mount);
+  for(const mount of mounts){
+    if(!mount.plane||!walls.some(w=>w.plane===mount.plane))surfaces.push(mount);
+  }
   // Move the traversal line into the room even for perpendicular walls.
   const d=norm(flat(sub(b.center,a.center)));
   const inset=Math.min(.60,d*.24);
@@ -468,7 +491,14 @@ function buildCourse(mounts,walls,eyeHeight,ceiling=2.6){
   // against a side wall, keep the openings on the roomier side instead.
   function roomAt(station){
     const p=anchor(station,h-.18);
-    return span(p,across).map(q=>norm(sub(p,q)));
+    return span(p,across).map((q,i)=>{
+      const width=norm(sub(p,q));
+      if(!furniture.length)return width;
+      const side=i===0?-.44:.44;
+      const enter=step(p,across,side);
+      const leave=step(anchor(station*.73,h-.18),across,side);
+      return crowded(enter,leave,furniture)?0:width;
+    });
   }
   const left=roomAt(-1),right=roomAt(1),middle=roomAt(0);
   const best=clear=>clear[1]>=clear[0]?1:-1;
@@ -1035,14 +1065,7 @@ function contactPoint(frame,source,space){
   const pose=frame.getPose(source.gripSpace,space);
   return pose&&point(pose.transform.matrix,[0,0,-.045]);
 }
-function refreshMount(pad,walls){
-  if(!pad.plane)return true;
-  const wall=walls.find(w=>w.plane===pad.plane);
-  if(!wall||!contains(wall.plane.polygon,pad.local[0],pad.local[2],.16))return false;
-  pad.center=point(wall.m,pad.local);
-  pad.normal=wall.normal.map(v=>v*pad.sign);
-  return true;
-}
+const furnitureLabels=new Set(['table','desk','couch','sofa','chair','bed','storage','seat','bench']);
 function describe(err){
   if(err?.name==='NotAllowedError'||err?.name==='SecurityError')
     return 'Allow spatial data for this site in Quest Browser and try again.';
@@ -1060,10 +1083,11 @@ function vibrate(sources,intensity,duration){
 }
 async function enterRoom({status,sound,finish}){
   let session,gl,layer,space,renderer,live=true,error='';
+  let floorSpace,unbounded,alignStart=null;
   const game=new Relay(),alarm=new LaserAlarm();
   const held=new Map(),hitTests=new Map();
   let mounts=[],pending=[],armedAt=0,flash=[-1e6,-1e6],then=null;
-  let missing=0,pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
+  let pauseStart=null,inside=false,course=null,eyeHeight=0,ceiling=2.6;
   let noTarget=0;
   function stopRays(){
     for(const {handle} of hitTests.values())cancelHitTest(handle);
@@ -1088,8 +1112,11 @@ async function enterRoom({status,sound,finish}){
     const handle=hitTests.get(source)?.handle;
     if(!handle)return;
     try{
-      const m=frame.getHitTestResults(handle)[0]?.getPose(space)?.transform.matrix;
-      return liveWall(m,ray.from,ray.dir,mounts[0]);
+      for(const result of frame.getHitTestResults(handle)){
+        const m=result.getPose(space)?.transform.matrix;
+        const hit=liveWall(m,ray.from,ray.dir,mounts[0]);
+        if(hit)return hit;
+      }
     }catch{return}
   }
   const onEnd=()=>{
@@ -1107,13 +1134,17 @@ async function enterRoom({status,sound,finish}){
   };
   function reset(now){
     mounts=[];game.reset();alarm.clear();course=null;pending=[];held.clear();
-    armedAt=now+500;missing=0;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
+    armedAt=now+500;noTarget=0;inside=false;eyeHeight=0;ceiling=2.6;
     flash=[-1e6,-1e6];sound('reset');
+  }
+  function originChanged(){
+    if(unbounded){space=null;alignStart=null}
+    reset(performance.now());
   }
   try{
     session=await navigator.xr.requestSession('immersive-ar',{
       requiredFeatures:['local-floor'],
-      optionalFeatures:['bounded-floor','hit-test','plane-detection','hand-tracking']
+      optionalFeatures:['unbounded','hit-test','plane-detection','hand-tracking']
     });
     session.addEventListener('end',onEnd,{once:true});
     const canvas=document.createElement('canvas');
@@ -1124,14 +1155,19 @@ async function enterRoom({status,sound,finish}){
     if(!live)return;
     layer=new XRWebGLLayer(session,gl,{alpha:true,depth:true,antialias:true});
     session.updateRenderState({baseLayer:layer,depthNear:.04,depthFar:35});
-    try{space=await session.requestReferenceSpace('bounded-floor')}
-    catch{space=await session.requestReferenceSpace('local-floor')}
+    // Request free movement only for this passthrough session. The headset
+    // can decline it or interrupt tracking at any time.
+    [unbounded,floorSpace]=await Promise.all([
+      session.requestReferenceSpace('unbounded').catch(()=>null),
+      session.requestReferenceSpace('local-floor')
+    ]);
     if(!live)return;
+    if(!unbounded)space=floorSpace;
     renderer=makeRenderer(gl);
     status('Place A and B on different walls.');
-    space.addEventListener('reset',()=>reset(performance.now()));
+    (unbounded||floorSpace).addEventListener('reset',originChanged);
     session.addEventListener('selectstart',e=>{
-      if(session.visibilityState!=='visible'||e.inputSource.targetRayMode!=='tracked-pointer')return;
+      if(!space||session.visibilityState!=='visible'||e.inputSource.targetRayMode!=='tracked-pointer')return;
       held.set(e.inputSource,performance.now());
       if(mounts.length<2){
         const ray=sourceRay(e.frame,e.inputSource,space);
@@ -1146,7 +1182,7 @@ async function enterRoom({status,sound,finish}){
       }
     });
     session.addEventListener('visibilitychange',()=>{
-      held.clear();pending=[];then=null;alarm.forget();
+      held.clear();pending=[];then=null;alignStart=null;alarm.forget();
       if(session.visibilityState!=='visible')pauseStart??=performance.now();
     });
     session.requestAnimationFrame(frameLoop);
@@ -1156,6 +1192,23 @@ async function enterRoom({status,sound,finish}){
     if(!live||error)return;
     try{
       session.requestAnimationFrame(frameLoop);
+      if(!space){
+        if(session.visibilityState!=='visible')return;
+        // Unbounded origins can start at eye level. Measure the floor once
+        // and keep every pose, ray, surface and contact in this offset space.
+        alignStart??=now;
+        try{
+          const floor=frame.getPose(floorSpace,unbounded);
+          if(floor)space=unbounded.getOffsetReferenceSpace(floor.transform);
+          else if(now-alignStart<1500)return;
+        }catch{} // Some runtimes cannot locate the two spaces relative to each other.
+        if(!space){
+          unbounded.removeEventListener('reset',originChanged);
+          unbounded=null;
+          space=floorSpace;
+          space.addEventListener('reset',originChanged);
+        }
+      }
       const pose=frame.getViewerPose(space);
       const dt=then===null?0:Math.min(now-then,120);then=now;
       if(!pose || session.visibilityState!=='visible' || pose.emulatedPosition){
@@ -1172,26 +1225,27 @@ async function enterRoom({status,sound,finish}){
       function tell(title,detail,accent='neutral'){
         Object.assign(items.hud,{title,detail,accent,progress:game.count});
       }
-      const walls=[];
-      let planes;
-      try{planes=frame.detectedPlanes}catch{} // Optional feature, not granted on all browsers.
-      for(const plane of planes||[]){
-        const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
-        if(!m)continue;
-        if(plane.semanticLabel?.toLowerCase()==='ceiling' && m[13]>1.6)ceiling=m[13];
-        const w=wallFor(plane,m);
-        if(w)walls.push(w);
-      }
       const sources=Array.from(session.inputSources).filter(s=>s.targetRayMode==='tracked-pointer');
       const heldFor=Math.max(0,...Array.from(held.values(),t=>performance.now()-t));
       if(mounts.length && heldFor>=1800)reset(now);
 
-      if(!mounts.every(m=>refreshMount(m,walls))|| (mounts.length===2&&sameWall(...mounts))){
-        missing+=dt;pending=[];alarm.forget();
-        if(missing>2200)reset(now);
-        tell('Rechecking the walls','Pause here while tracking recovers.');
-      }else if(mounts.length<2){
-        missing=0;
+      // Planes are placement inputs. Once chosen, keep the pads and course
+      // together even when the runtime drops a plane as the player moves.
+      if(mounts.length<2){
+        const walls=[],furniture=[];
+        let planes;
+        try{planes=frame.detectedPlanes}catch{} // Optional on Quest.
+        for(const plane of planes||[]){
+          const m=frame.getPose(plane.planeSpace,space)?.transform.matrix;
+          if(!m)continue;
+          const label=plane.semanticLabel?.toLowerCase();
+          if(label==='ceiling' && m[13]>1.6)ceiling=m[13];
+          if(furnitureLabels.has(label)&&Math.abs(m[5])>.95&&plane.polygon.length>=3){
+            furniture.push({plane,m});
+          }
+          const w=wallFor(plane,m);
+          if(w)walls.push(w);
+        }
         eyeHeight=Math.max(eyeHeight,head[1]);
         const letter=nameOf(mounts.length),first=mounts[0],choices=[];
         for(const source of sources){
@@ -1206,9 +1260,13 @@ async function enterRoom({status,sound,finish}){
         noTarget=focus||!sources.length?0:noTarget+dt;
         // A small preview at the aim point is enough. Leave passthrough unobstructed.
         if(focus&&!focus.problem)items.pads.push({...focus,center:step(focus.center,focus.normal,.16),letter,state:'ghost',hit:0});
-        tell('Place button '+letter,!sources.length?'Show your hands or wake a controller.':
-          focus?.problem || (focus?'Pinch or press the trigger to place.':noTarget>5000?'Look at a bare wall and aim at it.':first?'Point at a different clear wall.':'Point at a clear wall within reach.'),letter);
-        if(noTarget>16000&&!walls.length){exit(help);return}
+        const mode=unbounded?'Unbounded':'Local floor';
+        let detail=first?'Point at a different clear wall.':'Point at a clear wall across the room.';
+        if(!sources.length)detail='Show your hands or wake a controller.';
+        else if(focus?.problem)detail=focus.problem;
+        else if(focus)detail=first?'Check your route. Pinch or trigger to place.':'Pinch or press the trigger to place.';
+        else if(noTarget>16000&&!walls.length)detail='No wall yet. Check spatial data or Space Setup.';
+        tell('Place button '+letter+'  ·  '+mode,detail,letter);
         for(const {ray,source} of pending.splice(0)){
           if(now<armedAt)continue;
           const hit=locate(frame,source,ray,walls);
@@ -1216,13 +1274,13 @@ async function enterRoom({status,sound,finish}){
           mounts.push(hit);sound(letter);armedAt=now+500;
           if(mounts.length===2){
             stopRays();
-            course=buildCourse(mounts,walls,eyeHeight,ceiling);
+            course=buildCourse(mounts,walls,eyeHeight,ceiling,furniture);
             items.beams=course.beams;
           }
           items.pads=[];inside=false;break;
         }
       }else{
-        missing=0;pending=[];
+        pending=[];
         const probes=[{id:'head',p:head,radius:.125}];
         for(const src of sources){
           const tip=contactPoint(frame,src,space);
@@ -1368,10 +1426,10 @@ function instructions(){
     dialog('Practice controls',['Tap A. Guide your pointer or drag your finger around the laser lines to reach B. If you trip an alarm, tap the previous button to try that crossing again.','Alternate six taps. The A and B keys let you practice taps alone. Press R to restart or Esc to leave.'],'Got it');
   }else{
     dialog('How to play',[
-      '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Stand upright and pick a clear path away from stairs and furniture.',
-      '2. Aim at a clear wall and pinch or press the trigger to place A. Put B on a different wall at least 1.5 m away.',
-      '3. Touch A to arm five lasers. Walk, duck and sidestep to reach B. Reach gently toward the floating buttons. Never strike a wall.',
-      '4. A hit on your headset, hands or controllers sounds the alarm. Return to the last button to retry. Alternate six taps to finish.',
+      '1. Choose Enter room in Quest Browser. Allow spatial data if asked. Unbounded lets you use the whole room. Local floor means Quest may limit your range.',
+      '2. Stand upright. Point at a wall and pinch or press the trigger to place A. Place B on another wall at least 1.5 m away.',
+      '3. Check your route around furniture and stay away from stairs. Touch the floating A to arm the lasers. Duck and sidestep to B.',
+      '4. If your headset, hand or controller trips a laser, return to the last button. Alternate six taps to finish.',
       'Touch A to replay. Hold a pinch or trigger for two seconds to move the buttons. Use the Quest menu to exit.'
     ],'Got it');
   }
